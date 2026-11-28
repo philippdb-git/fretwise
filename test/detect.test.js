@@ -96,16 +96,13 @@ for (const string of Music.STRINGS) {
 
 // ---------------------------------------------------------------- chords
 // Each played chord vs every target: it must match itself; other matches are counted.
-let wrongAccepts = 0, rejects = 0;
+let wrongAccepts = 0;
 for (const played of Music.CHORDS) {
   const freqs = Music.chordNotesMidi(played).map(Music.midiToFreq);
   const db = fftDb(pluck(freqs, N, played.key.length * 7 + 3));
   const chroma = Music.chromaFromSpectrum(db, SR, N);
   const self = Music.matchChord(chroma, played);
-  if (!self.ok) {
-    rejects++;
-    fail++;
-  }
+  if (!self.ok) fail++;
   const accepted = Music.CHORDS.filter(target => target !== played && Music.matchChord(chroma, target).ok).map(target => target.key);
   wrongAccepts += accepted.length;
   const alsoAccepted = accepted.length ? '  also accepted as: ' + accepted.join(',') : '';

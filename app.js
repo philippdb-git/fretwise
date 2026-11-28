@@ -17,6 +17,8 @@
   const Music = window.Music;
   const byId = id => document.getElementById(id);
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+  // Non-breaking space: an "empty" text line that still keeps its height in the layout.
+  const NBSP = '\u00a0';
 
   // ===================================================================== storage
   // Everything is kept in one localStorage entry. The shape (field names) must stay
@@ -551,7 +553,7 @@
       const pitch = frame.pitch;
       const clearPitch = pitch && pitch.clarity > 0.8 && pitch.freq > 70 && pitch.freq < 1000;
       if (clearPitch) {
-        // Median of the last 5 readings smooths out single octave jumps.
+        // Median of the last 5 readings smooths out single wrong readings.
         recentFreqs.push(pitch.freq);
         if (recentFreqs.length > 5) recentFreqs.shift();
         lastPitchAt = now;
@@ -570,7 +572,6 @@
     let current = null;       // chord being practised
     let count = 0;            // clean chords this session
     let locked = false;       // true after a clean chord, until the next one is shown
-    let loudMs = 0;           // how long the current sound has been loud
     let lastMsgAt = 0;        // when the status hint last changed
     let order = 0;            // position in the list when not shuffling
     let peak = 0;             // loudest RMS of the current sound
@@ -629,14 +630,13 @@
     function show(key) {
       current = Music.CHORD_BY_KEY[key];
       byId('pName').textContent = current.key;
-      byId('pNote').textContent = current.note || ' ';
+      byId('pNote').textContent = current.note || NBSP;
       byId('pDiagram').innerHTML = diagram(current);
       const shapePitchClasses = new Set(Music.chordNotesMidi(current).map(Music.pitchClass));
       noteCols.forEach((col, i) => col.classList.toggle('tone', shapePitchClasses.has(i)));
 
       locked = false;
       judge.reset();
-      loudMs = 0;
       peak = 0;
       hints = {};
       lastMsgAt = 0;
@@ -677,12 +677,10 @@
       detail(frame);
       if (locked) return;
       if (!frame.loud || !frame.chroma) {
-        loudMs = 0;
         peak = 0;
         hints = {};
         return;
       }
-      loudMs += frame.dt;
       peak = Math.max(peak, frame.rms);
 
       const result = judge.feed(frame, current);
@@ -930,7 +928,7 @@
       byId('mBeats').value = String(state.prefs.beats);
       byId('mRounds').value = String(state.prefs.rounds);
       const best = state.metro[seqKey()];
-      byId('mBestLine').textContent = best ? `Best at this tempo: ${best.score} of ${best.of} clean` : ' ';
+      byId('mBestLine').textContent = best ? `Best at this tempo: ${best.score} of ${best.of} clean` : NBSP;
     }
 
     // "G · C · D (random order)"
@@ -983,7 +981,6 @@
       const beats = state.prefs.beats;
       const countIn = Math.max(4, beats);
       run = {
-        seq: state.prefs.metroSeq.slice(),
         order: randomOrder(state.prefs.metroSeq, state.prefs.rounds), // chord per slot
         beats,
         beatDur,
@@ -1191,7 +1188,7 @@
         renderSetup();
       });
       const best = bestFor(state.prefs.pairA, state.prefs.pairB);
-      byId('oBestLine').textContent = best != null ? `Your best for ${state.prefs.pairA} and ${state.prefs.pairB}: ${best} changes` : ' ';
+      byId('oBestLine').textContent = best != null ? `Your best for ${state.prefs.pairA} and ${state.prefs.pairB}: ${best} changes` : NBSP;
     }
 
     // which: 'setup' | 'run' | 'done'
