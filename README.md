@@ -42,9 +42,9 @@ With USB debugging on: `adb reverse tcp:8000 tcp:8000`, then open `http://localh
 - Mic sensitivity adapts to your room automatically (Progress → Settings). Switch it off only to
   set the level by hand.
 - Detection is deliberately lenient. G7 also counts as G, and Fmaj7 as F.
-- With **Check that every string rings** on (default), each string of the shape must ring at its
-  exact pitch: open strings not touched by a finger, fretted strings pressed down properly. The
-  threshold (13 dB, `STRING_RING_DB` in `music.js`) leans generous on purpose.
+- Each string of the shape must ring at its exact pitch: open strings not touched by a finger,
+  fretted strings pressed down properly. The threshold (13 dB, `STRING_RING_DB` in `music.js`)
+  leans generous on purpose.
 - Some faults can't be heard reliably: a string whose note a lower string's overtone also produces
   (for example the open B in Em, or the high E in C) may still pass when muted.
 - If a chord isn't recognized, turn on **Show detection details** in Settings to see what the app hears.

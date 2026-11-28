@@ -35,7 +35,7 @@
     prefs: {
       practice: ['C', 'G', 'D', 'Em', 'Am'], shuffle: true,
       metroSeq: ['G', 'C', 'D'], bpm: 60, beats: 4, rounds: 16,
-      pairA: 'C', pairB: 'G', sens: 5, autoSens: true, strictOpen: true, showDetail: false,
+      pairA: 'C', pairB: 'G', sens: 5, autoSens: true, showDetail: false,
     },
   });
 
@@ -429,12 +429,13 @@
   const ALL_KEYS = Music.CHORDS.map(chord => chord.key);
 
   // Per-strum chord judging lives in music.js so the offline tests run the same code.
-  // This wrapper applies the "Check that every string rings" setting.
+  // Every string of the shape is always checked (open strings ringing, fretted strings
+  // pressed down). An older "strictOpen" value in saved settings is ignored.
   function strumJudge() {
     const judge = Music.createStrumJudge();
     return {
       reset: judge.reset,
-      feed: (frame, chord) => judge.feed(frame, chord, state.prefs.strictOpen),
+      feed: (frame, chord) => judge.feed(frame, chord, true),
     };
   }
 
@@ -1411,7 +1412,6 @@
     byId('sSens').value = state.prefs.sens;
     byId('sAutoSens').checked = state.prefs.autoSens;
     byId('sSens').disabled = state.prefs.autoSens;
-    byId('sStrict').checked = state.prefs.strictOpen;
     byId('sDetail').checked = state.prefs.showDetail;
   };
 
@@ -1423,10 +1423,6 @@
   });
   byId('sSens').addEventListener('input', e => {
     state.prefs.sens = +e.target.value;
-    save();
-  });
-  byId('sStrict').addEventListener('change', e => {
-    state.prefs.strictOpen = e.target.checked;
     save();
   });
   byId('sDetail').addEventListener('change', e => {
