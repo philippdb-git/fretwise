@@ -35,7 +35,7 @@
     prefs: {
       practice: ['C', 'G', 'D', 'Em', 'Am'], shuffle: true,
       metroSeq: ['G', 'C', 'D'], bpm: 60, beats: 4, rounds: 16,
-      pairA: 'C', pairB: 'G', sens: 5, strictOpen: true, showDetail: false,
+      pairA: 'C', pairB: 'G', sens: 5, autoSens: true, strictOpen: true, showDetail: false,
     },
   });
 
@@ -192,7 +192,7 @@
     },
 
     gate() {
-      return this.levels.gate(state.prefs.sens);
+      return this.levels.gate(micSensitivity());
     },
 
     // Analyses the latest audio and sends one frame to every listener.
@@ -210,7 +210,7 @@
       analyser.getFloatTimeDomainData(buf);
 
       const rms = rmsOfLatest(buf, RMS_WINDOW);
-      const levelInfo = this.levels.update(rms, now, state.prefs.sens);
+      const levelInfo = this.levels.update(rms, now, micSensitivity());
       const loud = levelInfo.loud;
       const frame = {
         time: this.ctx.currentTime,
@@ -250,6 +250,11 @@
       this.wake = null;
     },
   };
+
+  // 'auto' (follow the room's noise level) unless the user set the slider manually.
+  function micSensitivity() {
+    return state.prefs.autoSens ? 'auto' : state.prefs.sens;
+  }
 
   // Root mean square of the last `count` samples.
   function rmsOfLatest(buf, count) {
@@ -1378,11 +1383,18 @@
     renderList(byId('sRecent'), recentRows, 'Nothing yet. Go play!');
 
     byId('sSens').value = state.prefs.sens;
+    byId('sAutoSens').checked = state.prefs.autoSens;
+    byId('sSens').disabled = state.prefs.autoSens;
     byId('sStrict').checked = state.prefs.strictOpen;
     byId('sDetail').checked = state.prefs.showDetail;
   };
 
   // ---- settings
+  byId('sAutoSens').addEventListener('change', e => {
+    state.prefs.autoSens = e.target.checked;
+    byId('sSens').disabled = e.target.checked;
+    save();
+  });
   byId('sSens').addEventListener('input', e => {
     state.prefs.sens = +e.target.value;
     save();

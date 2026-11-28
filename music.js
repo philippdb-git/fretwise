@@ -355,31 +355,60 @@
 
   // Tracks the noise floor, decides when sound is loud enough, and spots new strums.
   // Call update() once per analysis frame with the frame's RMS level and a timestamp (ms).
+  // How far above the noise floor sound must be to count as playing (3x RMS = about +10 dB).
+  const NOISE_HEADROOM = 3;
+  // Lowest threshold in auto mode (RMS 0.0003 = -70 dBFS).
+  const AUTO_MIN_GATE = 0.0003;
+  // Sound counts as steady (room noise rather than a guitar) when its loudness stays within
+  // STEADY_RANGE (1.26x RMS = 2 dB) for STEADY_FRAMES frames (12 x 40 ms = about half a second).
+  const STEADY_FRAMES = 12;
+  const STEADY_RANGE = 1.26;
+  // Per-frame fade of the remembered strum peak (0.97 per 40 ms = about -6.5 dB per second).
+  const STRUM_PEAK_FADE = 0.97;
+
   function createLevelTracker() {
-    let noise = 0.001;      // current noise-floor estimate (RMS)
+    // Current noise-floor estimate (RMS). Starts low (-80 dBFS) and is raised by what the
+    // room actually sounds like, so quiet strums count right after the mic starts.
+    let noise = 0.0001;
     let prevRms = 0;        // RMS of the previous frame
+    let prevRms2 = 0;       // RMS two frames back
     let onsetAt = 0;        // time of the latest strum onset
     let onsetId = 0;        // counts strums; changes when a new strum starts
     let quietSince = 0;     // time the sound dropped below the gate (0 = currently loud)
     let strumPeak = 0;      // loudest RMS since the latest onset
-    const history = [];     // recent RMS values for the noise-floor estimate
+    const recent = [];      // the last STEADY_FRAMES RMS values, to tell steady noise from playing
+    const history = [];     // RMS values from steady stretches, for the noise-floor estimate
 
-    // Loudness threshold: a base level that drops 30% per sensitivity step,
-    // but never below 3x the noise floor.
+    // Loudness threshold (RMS) above which sound counts as playing.
+    // sens = 'auto': follow the room. The threshold sits NOISE_HEADROOM times above the
+    //   measured noise floor (about 10 dB), so quiet strums in a quiet room are heard and a
+    //   noisy room raises it by itself. AUTO_MIN_GATE only guards against digital silence.
+    //   Letting a little noise through is harmless: a chord only counts when its notes and
+    //   strings match.
+    // sens = 1..10 (manual): a base level that drops 30% per step, but never below
+    //   NOISE_HEADROOM times the noise floor.
     function gate(sens) {
-      return Math.max(0.012 * Math.pow(0.7, sens - 1), noise * 3);
+      const followRoom = noise * NOISE_HEADROOM;
+      if (sens === 'auto') return Math.max(AUTO_MIN_GATE, followRoom);
+      return Math.max(0.012 * Math.pow(0.7, sens - 1), followRoom);
     }
 
     function updateNoiseFloor(rms) {
-      // Noise floor = the quietest moments (5th percentile) of the last ~8 s. A steady
-      // noisy room raises the threshold; a long-ringing guitar does not, because the
-      // short gaps between strums and chord changes keep the estimate low.
+      // Only steady sound teaches the noise floor. Room noise (fan, traffic, hum) stays
+      // level, while a guitar always fades out or gets strummed again. Without this, non-stop
+      // strumming in a drill was mistaken for noise and pushed the threshold up until
+      // strums no longer counted.
+      recent.push(rms);
+      if (recent.length > STEADY_FRAMES) recent.shift();
+      if (recent.length < STEADY_FRAMES) return;
+      const steady = Math.max(...recent) <= Math.min(...recent) * STEADY_RANGE;
+      if (!steady) return;
+
+      // Noise floor = the quietest moments (5th percentile) of the recent steady sound.
       history.push(rms);
       if (history.length > 200) history.shift();
-      if (history.length >= 10) {
-        const sorted = [...history].sort((a, b) => a - b);
-        noise = sorted[Math.floor(sorted.length * 0.05)];
-      }
+      const sorted = [...history].sort((a, b) => a - b);
+      noise = sorted[Math.floor(sorted.length * 0.05)];
     }
 
     return {
@@ -395,7 +424,9 @@
         if (!loud && !quietSince) quietSince = now;
         const pausedLongEnough = quietSince && now - quietSince >= 150;
         const isFirstSound = onsetId === 0;
-        const suddenJump = rms > prevRms * 2 && rms > strumPeak * 0.5;
+        // A strum's attack can be spread over two frames, so also compare with 80 ms ago.
+        const rose = rms > prevRms * 2 || rms > prevRms2 * 2.5;
+        const suddenJump = rose && rms > strumPeak * 0.5;
         if (loud && (pausedLongEnough || isFirstSound || suddenJump)) {
           onsetAt = now;
           onsetId++;
@@ -404,8 +435,11 @@
 
         if (loud) {
           quietSince = 0;
-          strumPeak = Math.max(strumPeak, rms);
+          // The remembered peak fades like a ringing guitar does, so a quieter strum right
+          // after a loud one (back-to-back chords in a drill) still counts as a new strum.
+          strumPeak = Math.max(strumPeak * STRUM_PEAK_FADE, rms);
         }
+        prevRms2 = prevRms;
         prevRms = rms;
         return { loud, gate: gateLevel, sinceOnset: loud ? now - onsetAt : 0, onsetId };
       },

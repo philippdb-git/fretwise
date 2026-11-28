@@ -507,6 +507,10 @@ ul.plain li .when { color: var(--muted); font-size: .85rem; }
 ul.plain li.empty { color: var(--muted); font-size: .9rem; justify-content: flex-start; }
 .slider { display: flex; flex-direction: column; gap: 6px; font-weight: 600; }
 .slider input { width: 100%; accent-color: var(--accent); min-height: 32px; }
+
+.slider input:disabled {
+  opacity: 0.4;
+}
 .confirm {
   display: flex;
   flex-wrap: wrap;

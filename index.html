@@ -171,7 +171,9 @@
     </div>
     <div class="card list-card">
       <h3>Settings</h3>
-      <label class="slider"><span>Mic sensitivity</span><input type="range" id="sSens" min="1" max="10" value="5"></label>
+      <label class="toggle"><input type="checkbox" id="sAutoSens" checked> Set mic sensitivity automatically</label>
+      <p class="fine">Adapts to the noise in your room by itself. Switch off only if you want to set it by hand.</p>
+      <label class="slider"><span>Mic sensitivity (manual)</span><input type="range" id="sSens" min="1" max="10" value="5" disabled></label>
       <p class="fine">Raise it if strums aren't picked up. Lower it if the app reacts to talking or background noise.</p>
       <label class="toggle"><input type="checkbox" id="sStrict" checked> Check that every string rings</label>
       <p class="fine">When on, a chord only counts if each string of the shape rings: open strings not touched by a finger, fretted strings pressed down properly. Switch off to only check the notes.</p>
