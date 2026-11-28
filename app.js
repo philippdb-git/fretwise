@@ -30,6 +30,9 @@
     days: [],     // 'YYYY-MM-DD' strings of days with practice
     clean: 0,     // total clean chords, all modes
     minute: {},   // one-minute bests: 'A ⇄ B' (sorted pair) -> {best, at}
+    minuteDays: {}, // one-minute best per day: 'A ⇄ B' -> {'YYYY-MM-DD': best}
+    strings: {},  // per chord, the last STRUM_HISTORY judged strums: key -> [deadMask, ...]
+                  // (deadMask bit s set = string s did not ring; bit 0 = low E)
     metro: {},    // metronome bests: '<chords> @ <bpm>' -> {score, of, at}
     recent: [],   // latest sessions: [{at, text}], newest first
     prefs: {
@@ -431,12 +434,88 @@
   // Per-strum chord judging lives in music.js so the offline tests run the same code.
   // Every string of the shape is always checked (open strings ringing, fretted strings
   // pressed down). An older "strictOpen" value in saved settings is ignored.
+  // Each finished strum is also recorded for the weak-spot statistics (see recordStrum).
   function strumJudge() {
     const judge = Music.createStrumJudge();
+    let strumId = -1;        // onsetId of the strum being judged
+    let lastResult = null;   // latest judgement of that strum
+    let lastChord = null;
+    let strumPeak = 0;       // loudest RMS of that strum
+    let strumGate = 0;       // loudness threshold when it started
+
+    // A real strum rises well above the threshold. The fading tail of a strum can dip below
+    // the threshold and come back, which counts as a new "strum", but it never gets this
+    // loud, so it isn't recorded (it would look like dead strings).
+    const REAL_STRUM_OVER_GATE = 4; // about 12 dB
+
+    function recordFinishedStrum() {
+      if (lastResult && strumPeak >= strumGate * REAL_STRUM_OVER_GATE) recordStrum(lastChord, lastResult);
+      lastResult = null;
+    }
+
     return {
-      reset: judge.reset,
-      feed: (frame, chord) => judge.feed(frame, chord, true),
+      reset() {
+        recordFinishedStrum();
+        judge.reset();
+      },
+      feed(frame, chord) {
+        if (frame.onsetId !== strumId) {
+          recordFinishedStrum();
+          strumId = frame.onsetId;
+          strumPeak = 0;
+          strumGate = frame.gate;
+        }
+        if (frame.loud) strumPeak = Math.max(strumPeak, frame.rms);
+        const result = judge.feed(frame, chord, true);
+        if (result) {
+          lastResult = result;
+          lastChord = chord;
+        }
+        return result;
+      },
     };
+  }
+
+  // ---- weak-spot statistics: which strings of a chord often don't ring
+
+  const STRUM_HISTORY = 50;     // strums kept per chord, so the numbers follow recent playing
+  const MIN_STRUMS_SHOWN = 5;   // strums of a chord needed before its weak spots are shown
+  const WEAK_SHARE = 0.15;      // a string counts as a weak spot when it fails this often
+
+  // Stores which strings of the chord did not ring in one strum. Only real attempts at the
+  // chord count: enough sound to judge every string, and either recognized as clean or
+  // long enough and roughly sounding like the chord (so background noise, talking or a
+  // different chord don't distort the numbers). A clean chord is recognized quickly, so it
+  // is exempt from the minimum length.
+  function recordStrum(chord, result) {
+    if (!result.enough) return;
+    const realAttempt = result.clean || (result.bodyMs >= 300 && result.r.score >= 0.7);
+    if (!realAttempt) return;
+    let deadMask = 0;
+    result.strings.forEach(s => { if (!s.ok) deadMask |= 1 << s.string; });
+    const history = state.strings[chord.key] || (state.strings[chord.key] = []);
+    history.push(deadMask);
+    if (history.length > STRUM_HISTORY) history.splice(0, history.length - STRUM_HISTORY);
+    save();
+  }
+
+  // [{chord, string, label, fret, share, strums}] for strings failing at least WEAK_SHARE,
+  // worst first.
+  function weakSpots() {
+    const spots = [];
+    Object.entries(state.strings).forEach(([key, history]) => {
+      const chord = Music.CHORD_BY_KEY[key];
+      if (!chord || history.length < MIN_STRUMS_SHOWN) return;
+      chord.frets.forEach((fret, string) => {
+        if (fret < 0) return;
+        const failed = history.filter(mask => mask & (1 << string)).length;
+        const share = failed / history.length;
+        if (share >= WEAK_SHARE) {
+          spots.push({ chord: key, string, label: Music.STRING_LABELS[string], fret, share, strums: history.length });
+        }
+      });
+    });
+    return spots.sort((a, b) => b.share - a.share);
   }
 
   // Accumulates how long a condition has been (mostly) true: a single bad frame
@@ -1301,6 +1380,7 @@
       const prev = (state.minute[pairKey] || {}).best;
       const isBest = prev == null || finished.count > prev;
       if (isBest) state.minute[pairKey] = { best: finished.count, at: Date.now() };
+      recordMinuteDay(pairKey, finished.count);
       addRecent(`One minute ${finished.a} ⇄ ${finished.b}: ${finished.count}`);
       save();
       byId('oScore').textContent = finished.count;
@@ -1392,15 +1472,195 @@
     });
   }
 
+  // ---- one-minute changes over time
+
+  // Keeps the best score per chord pair and day.
+  function recordMinuteDay(pairKey, count) {
+    const days = state.minuteDays[pairKey] || (state.minuteDays[pairKey] = {});
+    const today = dayStr(new Date());
+    days[today] = Math.max(days[today] || 0, count);
+  }
+
+  // Scores saved before the daily history existed become the first point of each chart.
+  function seedMinuteDays() {
+    Object.entries(state.minute).forEach(([pairKey, entry]) => {
+      if (!state.minuteDays[pairKey]) state.minuteDays[pairKey] = { [dayStr(new Date(entry.at))]: entry.best };
+    });
+  }
+
+  const CHART_DAYS = 14; // most recent practice days shown per pair
+
+  function shortDate(day) {
+    const [y, m, d] = day.split('-').map(Number);
+    return new Date(y, m - 1, d).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+  }
+
+  // One card per chord pair: a bar per practice day (best score that day), the latest and the
+  // best bar labelled, and a line that shows the value of the bar you tap.
+  function renderMinuteCharts(container) {
+    container.innerHTML = '';
+    const pairs = Object.entries(state.minuteDays)
+      .map(([pairKey, days]) => ({ pairKey, days: Object.entries(days).sort((a, b) => a[0].localeCompare(b[0])) }))
+      .filter(p => p.days.length)
+      .sort((a, b) => b.days[b.days.length - 1][0].localeCompare(a.days[a.days.length - 1][0]));
+    if (!pairs.length) {
+      const empty = document.createElement('p');
+      empty.className = 'fine';
+      empty.textContent = 'No one-minute drills yet. Your daily best per chord pair will show up here as a chart.';
+      container.appendChild(empty);
+      return;
+    }
+    pairs.forEach(pair => container.appendChild(minuteChart(pair.pairKey, pair.days.slice(-CHART_DAYS))));
+  }
+
+  function minuteChart(pairKey, days) {
+    const card = document.createElement('div');
+    card.className = 'mchart';
+    const scores = days.map(([, best]) => best);
+    const best = Math.max(...scores);
+    const latest = scores[scores.length - 1];
+    const first = scores[0];
+
+    const head = document.createElement('div');
+    head.className = 'mchart-head';
+    const title = document.createElement('span');
+    title.className = 'mchart-title';
+    title.textContent = pairKey;
+    const summary = document.createElement('span');
+    summary.className = 'mchart-summary';
+    let summaryText = `latest ${latest} · best ${best}`;
+    if (days.length > 1) {
+      const change = latest - first;
+      summaryText += ` · ${change >= 0 ? '+' : ''}${change} since ${shortDate(days[0][0])}`;
+    }
+    summary.textContent = summaryText;
+    head.append(title, summary);
+
+    // Geometry (viewBox units; the SVG scales to the card width).
+    const W = 320, H = 120, top = 16, bottom = 20, left = 4, right = 4;
+    const plotH = H - top - bottom;
+    const slot = (W - left - right) / CHART_DAYS;
+    const barW = Math.min(18, slot - 4);
+    const scaleMax = Math.max(best, 1);
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(svgNS, 'svg');
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', `${pairKey}: one-minute best per day, latest ${latest}, best ${best}`);
+
+    const baseline = document.createElementNS(svgNS, 'line');
+    baseline.setAttribute('x1', left); baseline.setAttribute('x2', W - right);
+    baseline.setAttribute('y1', H - bottom); baseline.setAttribute('y2', H - bottom);
+    baseline.setAttribute('class', 'mchart-axis');
+    svg.appendChild(baseline);
+
+    const caption = document.createElement('p');
+    caption.className = 'mchart-caption';
+    caption.textContent = 'Tap a bar to see its day.';
+
+    const latestIndex = days.length - 1;
+    const bestIndex = scores.lastIndexOf(best);
+    days.forEach(([day, score], i) => {
+      const x = left + slot * i + (slot - barW) / 2;
+      const h = Math.max(2, plotH * score / scaleMax);
+      const y = H - bottom - h;
+      const r = Math.min(4, barW / 2, h);
+      // Bar with rounded top corners, square at the baseline.
+      const bar = document.createElementNS(svgNS, 'path');
+      bar.setAttribute('d', `M${x},${H - bottom} V${y + r} Q${x},${y} ${x + r},${y} H${x + barW - r} Q${x + barW},${y} ${x + barW},${y + r} V${H - bottom} Z`);
+      bar.setAttribute('class', 'mchart-bar' + (i === latestIndex ? ' latest' : ''));
+      const tip = document.createElementNS(svgNS, 'title');
+      tip.textContent = `${shortDate(day)}: ${score} changes`;
+      bar.appendChild(tip);
+      svg.appendChild(bar);
+
+      // Hit target taller and wider than the bar, so a tap on a short bar still works.
+      const hit = document.createElementNS(svgNS, 'rect');
+      hit.setAttribute('x', left + slot * i); hit.setAttribute('y', 0);
+      hit.setAttribute('width', slot); hit.setAttribute('height', H);
+      hit.setAttribute('class', 'mchart-hit');
+      hit.addEventListener('click', () => {
+        caption.textContent = `${shortDate(day)}: ${score} changes`;
+        svg.querySelectorAll('.mchart-bar').forEach((b, j) => b.classList.toggle('picked', j === i));
+      });
+      svg.appendChild(hit);
+
+      if (i === latestIndex || i === bestIndex) {
+        const label = document.createElementNS(svgNS, 'text');
+        label.setAttribute('x', x + barW / 2);
+        label.setAttribute('y', y - 4);
+        label.setAttribute('class', 'mchart-value');
+        label.textContent = score;
+        svg.appendChild(label);
+      }
+    });
+
+    // Date labels for the first and the latest day only, to keep the axis readable.
+    // With a single day there is only one label, anchored at its left so it isn't cut off.
+    const dateLabels = latestIndex === 0 ? [[0, 'start']] : [[0, 'start'], [latestIndex, 'end']];
+    dateLabels.forEach(([i, anchor]) => {
+      const label = document.createElementNS(svgNS, 'text');
+      const centre = left + slot * i + slot / 2;
+      label.setAttribute('x', anchor === 'end' ? Math.min(W - right, centre + barW / 2) : Math.max(left, centre - barW / 2));
+      label.setAttribute('y', H - 5);
+      label.setAttribute('text-anchor', anchor);
+      label.setAttribute('class', 'mchart-date');
+      label.textContent = shortDate(days[i][0]);
+      svg.appendChild(label);
+    });
+
+    card.append(head, svg, caption);
+    return card;
+  }
+
+  // ---- weak spots list
+
+  function renderWeakSpots(container) {
+    container.innerHTML = '';
+    const spots = weakSpots();
+    const tracked = Object.values(state.strings).filter(h => h.length >= MIN_STRUMS_SHOWN).length;
+    if (!spots.length) {
+      const empty = document.createElement('p');
+      empty.className = 'fine';
+      empty.textContent = tracked
+        ? 'No weak spots: every string rings in at least 85% of your recent strums.'
+        : `Play chords in Chord practice or the drills. After ${MIN_STRUMS_SHOWN} strums of a chord, strings that often don't ring show up here.`;
+      container.appendChild(empty);
+      return;
+    }
+    spots.forEach(spot => {
+      const row = document.createElement('div');
+      row.className = 'weak-row';
+      const chord = document.createElement('span');
+      chord.className = 'weak-chord';
+      chord.textContent = spot.chord;
+      const what = document.createElement('span');
+      what.className = 'weak-what';
+      what.textContent = spot.fret === 0
+        ? `Open ${spot.label} string doesn't ring`
+        : `${spot.label} string (fret ${spot.fret}) not pressed down well`;
+      const bar = document.createElement('span');
+      bar.className = 'weak-bar';
+      const fill = document.createElement('span');
+      fill.className = 'weak-fill';
+      fill.style.width = Math.round(spot.share * 100) + '%';
+      bar.appendChild(fill);
+      const share = document.createElement('span');
+      share.className = 'weak-share';
+      share.textContent = `${Math.round(spot.share * 100)}% of ${spot.strums} strums`;
+      row.append(chord, what, bar, share);
+      container.appendChild(row);
+    });
+  }
+
   tabHandlers.progress = () => {
     byId('sStreak').textContent = streak();
     byId('sDays').textContent = state.days.length;
     byId('sClean').textContent = state.clean;
 
-    const minuteRows = Object.entries(state.minute)
-      .sort((a, b) => b[1].best - a[1].best)
-      .map(([pair, entry]) => [`${pair}: ${entry.best}`, ago(entry.at)]);
-    renderList(byId('sMinute'), minuteRows, 'No one-minute drills yet.');
+    seedMinuteDays();
+    renderMinuteCharts(byId('sMinute'));
+    renderWeakSpots(byId('sWeak'));
 
     const metroRows = Object.entries(state.metro)
       .map(([seq, entry]) => [`${seq} BPM: ${entry.score}/${entry.of}`, ago(entry.at)]);

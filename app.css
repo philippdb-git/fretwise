@@ -14,6 +14,7 @@
   --warn-soft: #FFE4A8;
   --bad: #D11A1A;
   --bad-soft: #FFD1CC;
+  --chart: #4A5563;      /* neutral bars for charts that show amounts, not good/bad */
   --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --radius: 16px;
   --tabbar-h: 64px;
@@ -557,4 +558,132 @@ ul.plain li.empty { color: var(--muted); font-size: .9rem; justify-content: flex
 }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
+}
+
+/* ===== progress: one-minute charts */
+.mcharts {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.mchart-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mchart-title {
+  font-weight: 800;
+}
+
+.mchart-summary,
+.mchart-caption {
+  color: var(--muted);
+  font-size: .82rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.mchart-caption {
+  margin: 2px 0 0;
+}
+
+.mchart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-top: 6px;
+}
+
+.mchart-axis {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.mchart-bar {
+  fill: var(--chart);
+  opacity: .55;
+}
+
+.mchart-bar.latest {
+  opacity: 1;
+}
+
+.mchart-bar.picked {
+  opacity: 1;
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+
+.mchart-hit {
+  fill: transparent;
+  cursor: pointer;
+}
+
+.mchart-value {
+  fill: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+  text-anchor: middle;
+  font-variant-numeric: tabular-nums;
+}
+
+.mchart-date {
+  fill: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+/* ===== progress: weak spots */
+.weak-list {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  align-items: center;
+}
+
+.weak-row {
+  display: contents;
+}
+
+.weak-chord {
+  grid-row: span 3;
+  align-self: start;
+  font-weight: 800;
+  font-size: 1.1rem;
+  min-width: 2.6rem;
+}
+
+.weak-what {
+  font-weight: 600;
+  font-size: .92rem;
+}
+
+.weak-bar {
+  grid-column: 2;
+  display: grid;
+  grid-template-columns: 1fr;
+  height: 10px;
+  border-radius: 5px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.weak-fill {
+  display: block;
+  height: 100%;
+  background: var(--bad);
+  border-radius: 5px;
+}
+
+.weak-share {
+  grid-column: 2;
+  color: var(--muted);
+  font-size: .8rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 10px;
 }
