@@ -8,6 +8,7 @@
 //   4. Per-string checks at exact pitches
 //   5. Chord matching
 //   6. Live analysis: level tracking and strum judging (shared with the offline tests)
+//   7. Strum onsets and timing (strumming practice)
 (function (root) {
   'use strict';
 
@@ -550,11 +551,186 @@
     };
   }
 
+
+  // ======================================================================
+  // 7. Strum onsets and timing (strumming practice)
+  // ======================================================================
+  //
+  // The strum detector works on the raw sample stream, not on 40 ms frames, so it can say
+  // within a few milliseconds when a strum started. Steps:
+  //   1. Split 120–1200 Hz into three bands. Most of a strum's energy is in this range, while
+  //      the metronome click (3–4 kHz) is filtered out, so the phone hearing its own click
+  //      doesn't count as a strum.
+  //   2. Energy per band in short hops of 128 samples (about 2.7 ms at 48 kHz), in dB.
+  //   3. A strum starts where, in any band, the energy of the last few hops jumps clearly
+  //      above the energy just before. A ringing chord only fades, so it never jumps.
+
+  const ONSET_HOP = 128;          // samples per energy hop
+  const ONSET_SHORT_HOPS = 4;     // "now": the last 4 hops (about 11 ms)
+  const ONSET_BEFORE_FROM = 8;    // "before": hops 8..20 back (about 20–55 ms ago)
+  const ONSET_BEFORE_TO = 20;
+  const ONSET_RISE_DB = 4;        // energy jump that counts as a new strum (lenient on purpose,
+                                  // so light up-strums over a ringing chord still count)
+  const ONSET_MIN_DB = -62;       // ignore jumps quieter than this (band energy, dBFS)
+  const ONSET_OVER_FLOOR_DB = 15; // ... and jumps less than this above the room noise
+  // After a strum, further jumps are ignored for this long. A slow strum across six strings
+  // gets louder string by string for up to ~200 ms; the app sets this from the tempo
+  // (createOnsetDetector's `refractory` option), so it never swallows the next eighth note.
+  const ONSET_REFRACTORY_S = 0.15;
+
+  // Second-order filter section (RBJ cookbook biquad).
+  function biquad(type, freq, sampleRate, q = Math.SQRT1_2) {
+    const w = 2 * Math.PI * freq / sampleRate;
+    const cos = Math.cos(w), alpha = Math.sin(w) / (2 * q);
+    let b0, b1, b2;
+    if (type === 'lowpass') {
+      b0 = (1 - cos) / 2; b1 = 1 - cos; b2 = (1 - cos) / 2;
+    } else {
+      b0 = (1 + cos) / 2; b1 = -(1 + cos); b2 = (1 + cos) / 2;
+    }
+    const a0 = 1 + alpha, a1 = -2 * cos, a2 = 1 - alpha;
+    const c = { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0 };
+    let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+    return x => {
+      const y = c.b0 * x + c.b1 * x1 + c.b2 * x2 - c.a1 * y1 - c.a2 * y2;
+      x2 = x1; x1 = x; y2 = y1; y1 = y;
+      return y;
+    };
+  }
+
+  // One frequency band of the detector: its filters and its recent hop energies.
+  // Bands: low (where the bass strings ring), middle and high (where light up-strums on the
+  // thin strings stand out even while the bass strings of the last down-strum still ring).
+  const ONSET_BANDS = [[120, 350], [350, 700], [700, 1200]];
+  const ONSET_TOP_HZ = 1200; // everything above is cut steeply (36 dB per octave) before the bands
+  const ONSET_HISTORY = ONSET_BEFORE_TO + 1;
+
+  function createOnsetBand(low, high, sampleRate) {
+    const filters = [
+      biquad('highpass', low, sampleRate),
+      biquad('highpass', low, sampleRate),
+      biquad('lowpass', high, sampleRate),
+      biquad('lowpass', high, sampleRate),
+    ];
+    return {
+      filter(x) {
+        for (const f of filters) x = f(x);
+        return x;
+      },
+      sum: 0,                                        // energy of the hop being filled
+      energy: new Float64Array(ONSET_HISTORY),       // ring buffer of recent hop energies
+      db: new Float64Array(ONSET_HISTORY).fill(-120),
+      // Room noise: the quietest recent "before" level (a 33 ms average, so single quiet hops
+      // don't pull it down), rising slowly (about 4 dB per second) to follow a noisier room.
+      floorDb: null,
+    };
+  }
+
+  // Feed it consecutive blocks of samples; it returns the strums that started in them.
+  // Each onset: { sample (index since the first sample fed), time (seconds), db, rise }.
+  // options.refractory: seconds after an onset in which no new one is reported.
+  function createOnsetDetector(sampleRate, { refractory = ONSET_REFRACTORY_S } = {}) {
+    const bands = ONSET_BANDS.map(([low, high]) => createOnsetBand(low, high, sampleRate));
+    const topCut = [1, 2, 3].map(() => biquad('lowpass', ONSET_TOP_HZ, sampleRate));
+    let hopsDone = 0;            // hops completed so far
+    let count = 0;               // samples in the hop being filled
+    let sampleIndex = 0;         // samples fed so far
+    let lastOnsetSample = -Infinity;
+    const FLOOR_RISE_PER_HOP = 4 * ONSET_HOP / sampleRate;
+
+    const back = k => (hopsDone - 1 - k + ONSET_HISTORY * 4) % ONSET_HISTORY; // index k hops back
+
+    function meanDb(band, fromBack, toBack) {
+      let e = 0;
+      for (let k = fromBack; k <= toBack; k++) e += band.energy[back(k)];
+      return 10 * Math.log10(e / (toBack - fromBack + 1) + 1e-12);
+    }
+
+    // Rise of one band at the hop just completed, or null if this band shows no strum.
+    function bandRise(band) {
+      const nowDb = meanDb(band, 0, ONSET_SHORT_HOPS - 1);
+      const beforeDb = meanDb(band, ONSET_BEFORE_FROM, ONSET_BEFORE_TO);
+      if (band.floorDb == null || beforeDb < band.floorDb) band.floorDb = beforeDb;
+      else band.floorDb += FLOOR_RISE_PER_HOP;
+      const rise = nowDb - beforeDb;
+      if (rise < ONSET_RISE_DB || nowDb < ONSET_MIN_DB || nowDb < band.floorDb + ONSET_OVER_FLOOR_DB) return null;
+      return { band, rise, nowDb, beforeDb };
+    }
+
+    function endHop(onsets) {
+      const slot = hopsDone % ONSET_HISTORY;
+      bands.forEach(band => {
+        const energy = band.sum / ONSET_HOP;
+        band.energy[slot] = energy;
+        band.db[slot] = 10 * Math.log10(energy + 1e-12);
+        band.sum = 0;
+      });
+      hopsDone++;
+      count = 0;
+      if (hopsDone < ONSET_HISTORY) return;
+
+      // Every band updates its noise floor, so evaluate all of them before picking one.
+      const rises = bands.map(bandRise).filter(Boolean);
+      if (!rises.length) return;
+      const hopEndSample = sampleIndex;
+      if ((hopEndSample - lastOnsetSample) / sampleRate < refractory) return;
+      const best = rises.reduce((a, b) => (b.rise > a.rise ? b : a));
+
+      // The strum started at the earliest recent hop that is already clearly louder than before.
+      let startBack = 0;
+      for (let k = ONSET_BEFORE_FROM - 1; k >= 0; k--) {
+        if (best.band.db[back(k)] >= best.beforeDb + 3) {
+          startBack = k;
+          break;
+        }
+      }
+      const onsetSample = hopEndSample - (startBack + 1) * ONSET_HOP;
+      lastOnsetSample = hopEndSample;
+      onsets.push({ sample: onsetSample, time: onsetSample / sampleRate, db: best.nowDb, rise: best.rise });
+    }
+
+    return {
+      process(samples) {
+        const onsets = [];
+        for (let i = 0; i < samples.length; i++) {
+          let x = samples[i];
+          for (const cut of topCut) x = cut(x);
+          for (const band of bands) {
+            const y = band.filter(x);
+            band.sum += y * y;
+          }
+          count++;
+          sampleIndex++;
+          if (count === ONSET_HOP) endHop(onsets);
+        }
+        return onsets;
+      },
+      get samplesFed() { return sampleIndex; },
+    };
+  }
+
+  // Strumming patterns: one character per eighth note of a 4/4 bar.
+  // 'D' = down-strum, 'U' = up-strum, '-' = no strum.
+  const SLOTS_PER_BAR = 8;
+  const COUNT_LABELS = ['1', '&', '2', '&', '3', '&', '4', '&'];
+
+  // How a strum `offset` seconds from its target counts, for eighth notes `eighth` seconds long.
+  // On time within ±80 ms (less at fast tempos, so neighbouring eighths stay apart).
+  function onTimeWindow(eighth) {
+    return Math.min(0.08, eighth * 0.3);
+  }
+  function classifyOffset(offset, eighth) {
+    const window = onTimeWindow(eighth);
+    if (Math.abs(offset) <= window) return 'ontime';
+    return offset < 0 ? 'early' : 'late';
+  }
+
   // ======================================================================
   // Exports
   // ======================================================================
 
   const api = {
+    createOnsetDetector, SLOTS_PER_BAR, COUNT_LABELS, onTimeWindow, classifyOffset,
     createLevelTracker, createStrumJudge, SETTLE_MS, STRING_RING_DB, bandPeakDb, localFloorDb, stringProminences,
     NOTE_NAMES, STRINGS, CHORDS, CHORD_BY_KEY, LIBRARY, INTERVALS,
     chordTones, midiToFreq, freqToMidi, pitchClass, chordNotesMidi,

@@ -157,5 +157,66 @@ for (const chord of Music.CHORDS) {
 }
 console.log(quietFail ? `${quietFail} quiet chords rejected` : 'all quiet chords recognized');
 
+// ---------------------------------------------------------------- strum timing
+// Strumming practice: pattern D – D U – U D U with lighter up-strums (top three strings,
+// 6 dB softer) over the ringing chord, strums up to 40 ms off the beat, and the metronome
+// click (3.2/4 kHz) mixed in loudly, as when the phone hears its own speaker.
+console.log('\nStrum onsets');
+function strumTake(bpm, bars, seed) {
+  const eighth = 30 / bpm;
+  const lead = 0.5;
+  const len = Math.round((lead + bars * 8 * eighth + 1.5) * SR);
+  const out = new Float32Array(len);
+  let rnd = seed;
+  const rand = () => ((rnd = (rnd * 16807) % 2147483647) / 2147483647);
+  const expected = [];
+  const gNotes = Music.chordNotesMidi(Music.CHORD_BY_KEY.G).map(Music.midiToFreq);
+  const pattern = 'D-DU-UDU';
+  for (let slot = 0; slot < bars * 8; slot++) {
+    const stroke = pattern[slot % 8];
+    if (stroke === '-') continue;
+    const at = lead + slot * eighth + (rand() - 0.5) * 0.08;
+    const freqs = stroke === 'D' ? gNotes : gNotes.slice(-3).reverse();
+    const gain = stroke === 'D' ? 0.25 : 0.125;
+    const tone = pluck(freqs, Math.min(len - Math.round(at * SR), Math.round(2 * SR)), seed + slot);
+    const start = Math.round(at * SR);
+    for (let i = 0; i < tone.length; i++) out[start + i] += tone[i] * gain;
+    expected.push({ at, stroke });
+  }
+  for (let beat = 0; beat * 2 * eighth < bars * 8 * eighth; beat++) {
+    const start = Math.round((lead + beat * 2 * eighth) * SR);
+    const freq = beat % 4 ? 3200 : 4000;
+    for (let i = 0; i < 0.04 * SR && start + i < len; i++) {
+      out[start + i] += 0.5 * Math.sin(2 * Math.PI * freq * i / SR) * Math.exp(-i / SR * 120);
+    }
+  }
+  return { out, expected, eighth };
+}
+for (const bpm of [60, 90, 120]) {
+  const { out, expected, eighth } = strumTake(bpm, 4, bpm);
+  const detector = Music.createOnsetDetector(SR, { refractory: Math.min(0.3, Math.max(0.09, eighth * 0.6)) });
+  const onsets = [];
+  for (let pos = 0; pos < out.length; pos += 1920) onsets.push(...detector.process(out.subarray(pos, pos + 1920)));
+  const times = onsets.map(o => o.time);
+  // Down-strums must all be found, on time. Up-strums are only reported: this synthetic
+  // up-strum (re-plucked strings that keep ringing underneath) is harder to hear than a real
+  // one, and the threshold still has to be tuned on real strumming recordings.
+  const found = { D: 0, U: 0 }, total = { D: 0, U: 0 };
+  let worst = 0;
+  for (const { at, stroke } of expected) {
+    total[stroke]++;
+    const near = times.filter(t => Math.abs(t - at) < 0.05);
+    if (near.length) {
+      found[stroke]++;
+      worst = Math.max(worst, Math.abs(near[0] - at));
+    }
+  }
+  const extra = times.filter(t => !expected.some(e => Math.abs(t - e.at) < 0.05)).length;
+  const ok = found.D === total.D && extra === 0 && worst < 0.02;
+  if (!ok) fail++;
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${bpm} BPM: down ${found.D}/${total.D}, up ${found.U}/${total.U} (info), ` +
+    `${extra} extra, worst timing error ${Math.round(worst * 1000)} ms`);
+}
+
 console.log(`\n${fail ? fail + ' failures' : 'all passed'}; wrong-chord accepts: ${wrongAccepts}`);
 process.exit(fail ? 1 : 0);

@@ -1,11 +1,11 @@
-// Fretwise app: tuner, chord practice, chord-change drills, progress.
+// Fretwise app: tuner, chord practice, chord-change drills, strumming, progress.
 //
 // Contents:
 //   - Helpers, storage, toast
 //   - Audio engine (microphone -> analysis frames for the views)
 //   - Shared UI pieces (chord diagram, chips, judging helpers)
 //   - Tabs
-//   - Tuner, Chord practice, Drills (metronome, one-minute), Progress
+//   - Tuner, Chord practice, Drills (metronome, one-minute), Strumming, Progress
 //   - Test harness (?test) and boot
 //
 // The audio engine produces one "frame" about every 40 ms and passes it to every
@@ -34,11 +34,14 @@
     strings: {},  // per chord, the last STRUM_HISTORY judged strums: key -> [deadMask, ...]
                   // (deadMask bit s set = string s did not ring; bit 0 = low E)
     metro: {},    // metronome bests: '<chords> @ <bpm>' -> {score, of, at}
+    strum: {},    // strumming bests: '<pattern> @ <bpm>' -> {score (% on time), at}
     recent: [],   // latest sessions: [{at, text}], newest first
     prefs: {
       practice: ['C', 'G', 'D', 'Em', 'Am'], shuffle: true,
       metroSeq: ['G', 'C', 'D'], bpm: 60, beats: 4, rounds: 16,
       pairA: 'C', pairB: 'G', sens: 5, autoSens: true, showDetail: false,
+      strumPattern: 'D-D-D-D-', strumBpm: 60, strumBars: 8,
+      strumLatency: null, // seconds of speaker + mic delay from the timing check (null = not done)
     },
   });
 
@@ -124,7 +127,9 @@
 
   const Engine = {
     ctx: null, analyser: null, stream: null, src: null, running: false,
-    timeBuf: null, freqBuf: null, listeners: new Set(), mode: 'pitch', // 'pitch' (tuner) or 'chroma' (chords)
+    timeBuf: null, freqBuf: null, listeners: new Set(),
+    mode: 'pitch', // 'pitch' (tuner), 'chroma' (chords, drills) or 'samples' (strumming)
+    samplesUntil: 0, // AudioContext time up to which raw samples were handed out ('samples' mode)
     last: 0, wake: null, levels: Music.createLevelTracker(),
 
     ensureCtx() {
@@ -208,7 +213,9 @@
 
     // Analyses the latest audio and sends one frame to every listener.
     // frame: {time, dt, rms, loud, level, sinceOnset, onsetId, gate}
-    //        + chroma and spectrum (chords mode) or pitch (tuner mode) when loud.
+    //        + chroma and spectrum (chords mode) or pitch (tuner mode) when loud,
+    //        + samples: {data, endTime} in 'samples' mode: every sample since the last frame,
+    //          the last one at AudioContext time endTime.
     tick() {
       const now = performance.now();
       if (now - this.last < TICK_MS) return;
@@ -241,6 +248,15 @@
       }
       if (loud && this.mode === 'pitch') {
         frame.pitch = Music.yin(buf.subarray(buf.length - PITCH_WINDOW), sampleRate);
+      }
+      if (this.mode === 'samples') {
+        // The analyser holds the newest fftSize samples, ending at about currentTime. Hand out
+        // only the ones not handed out before (all of them after a long gap).
+        const endTime = this.ctx.currentTime;
+        const fresh = this.samplesUntil ? Math.round((endTime - this.samplesUntil) * sampleRate) : 0;
+        const count = clamp(fresh, 0, buf.length);
+        this.samplesUntil = endTime;
+        frame.samples = { data: buf.slice(buf.length - count), endTime };
       }
 
       byId('levelBar').style.width = (frame.level * 100).toFixed(0) + '%';
@@ -319,9 +335,10 @@
   });
 
   // Plucked reference tone (also used by the test harness).
-  // freqs are started one after the other, `strum` seconds apart, like a strum.
+  // freqs are started one after the other, `strum` seconds apart, like a strum, at AudioContext
+  // time `at` (default: right away).
   let pluckWave = null;
-  function pluck(freqs, { dest, gain = 0.25, dur = 2.2, strum = 0.018 } = {}) {
+  function pluck(freqs, { dest, gain = 0.25, dur = 2.2, strum = 0.018, at = null } = {}) {
     const ctx = Engine.ensureCtx();
     if (!pluckWave) {
       // Harmonics falling off as 1/h^1.3: a soft, string-like timbre.
@@ -330,7 +347,7 @@
       for (let h = 1; h < harmonics; h++) imag[h] = 1 / Math.pow(h, 1.3);
       pluckWave = ctx.createPeriodicWave(real, imag);
     }
-    const startTime = ctx.currentTime + 0.02;
+    const startTime = at != null ? at : ctx.currentTime + 0.02;
     freqs.forEach((freq, i) => {
       const osc = ctx.createOscillator();
       const amp = ctx.createGain();
@@ -538,7 +555,7 @@
   }
 
   // ===================================================================== tabs
-  const TAB_NAMES = ['tune', 'chords', 'drills', 'progress'];
+  const TAB_NAMES = ['tune', 'chords', 'drills', 'strum', 'progress'];
   let currentTab = 'tune';
   const tabHandlers = {}; // tab name -> function run each time the tab is shown
 
@@ -547,13 +564,16 @@
       Metro.stop(false);
       Minute.stop(false);
     }
+    if (currentTab === 'strum' && name !== 'strum') Strum.stop(false);
     currentTab = name;
     document.querySelectorAll('.view').forEach(view => { view.hidden = view.dataset.view !== name; });
     document.querySelectorAll('.tabbar button').forEach(button => {
       if (button.dataset.tab === name) button.setAttribute('aria-current', 'page');
       else button.removeAttribute('aria-current');
     });
-    Engine.mode = name === 'tune' ? 'pitch' : 'chroma';
+    if (name === 'tune') Engine.mode = 'pitch';
+    else if (name === 'strum') Engine.mode = 'samples';
+    else Engine.mode = 'chroma';
     if (tabHandlers[name]) tabHandlers[name]();
     try {
       localStorage.setItem(TAB_KEY, name);
@@ -1437,6 +1457,472 @@
     Minute.renderSetup();
   };
 
+  // ===================================================================== strumming
+  // Strum a pattern along with the metronome. Every strum the app hears is matched to the
+  // nearest eighth-note slot of the pattern and judged on time, early or late.
+  //
+  // Timeline: a count-in of 4 clicks, then `bars` bars of 8 eighth-note slots, one click
+  // per beat. Times are AudioContext seconds.
+  //
+  // Phones play the click and hear the guitar with a delay (speaker + microphone, often
+  // 100–250 ms). A one-time "timing check" measures it: strum once on each of 8 clicks; the
+  // median delay between a click and the strum heard is taken off every strum afterwards.
+  const Strum = (() => {
+    const PRESETS = [
+      { label: 'Downs', pattern: 'D-D-D-D-' },
+      { label: 'Down-ups', pattern: 'DUDUDUDU' },
+      { label: 'D–DU–UDU', pattern: 'D-DU-UDU' },
+      { label: 'D–D–DUDU', pattern: 'D-D-DUDU' },
+    ];
+    const SLOTS = Music.SLOTS_PER_BAR;  // eighth notes per bar
+    const COUNT_IN_BEATS = 4;
+    const CALIB_BPM = 60;
+    const CALIB_CLICKS = 8;             // clicks to strum on during the timing check
+    const CALIB_MIN_STRUMS = 5;         // strums needed for a usable timing check
+    const CALIB_UNEVEN = 0.06;          // median deviation (s) above which the check was uneven
+    const MAX_LATENCY = 0.6;            // seconds; longer delays are treated as a failed check
+    const MISS_GRACE = 0.3;             // seconds after a slot before an unheard strum counts as missed
+    const METER_DOTS = 8;               // recent strums shown on the timing meter
+    const RUSH_DRAG = 0.035;            // typical offset (s) beyond which you rush or drag
+    const GLYPH = { D: '↓', U: '↑', '-': '·' };
+    const STROKE_NAME = { D: 'down-strum', U: 'up-strum' };
+
+    let run = null; // the session or timing check in progress, or null
+
+    const patternLabel = pattern => pattern.split('').map(c => (c === '-' ? '–' : c)).join(' ');
+    const bestKey = () => `${state.prefs.strumPattern} @ ${state.prefs.strumBpm}`;
+
+    // ---- pattern cells (setup editor, run display and per-slot results share them)
+    // Returns the 8 cell elements; each has .glyph and .note children.
+    function renderCells(container, pattern, onTap) {
+      container.innerHTML = '';
+      return pattern.split('').map((stroke, i) => {
+        const cell = document.createElement(onTap ? 'button' : 'div');
+        if (onTap) {
+          cell.type = 'button';
+          cell.setAttribute('aria-label', `Slot ${Music.COUNT_LABELS[i]}: ${STROKE_NAME[stroke] || 'no strum'}`);
+          cell.addEventListener('click', () => onTap(i));
+        }
+        cell.className = 'slot' + (stroke === '-' ? ' rest' : '') + (i % 2 === 0 ? ' on-beat' : '');
+        cell.innerHTML = `<span class="count">${Music.COUNT_LABELS[i]}</span>` +
+          `<span class="glyph">${GLYPH[stroke]}</span><span class="note">${NBSP}</span>`;
+        container.appendChild(cell);
+        return cell;
+      });
+    }
+
+    // ---- setup screen
+    function renderSetup() {
+      const pattern = state.prefs.strumPattern;
+      const presets = byId('sgPresets');
+      presets.innerHTML = '';
+      PRESETS.forEach(preset => {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'chip';
+        chip.textContent = preset.label;
+        chip.setAttribute('aria-pressed', String(preset.pattern === pattern));
+        chip.addEventListener('click', () => {
+          state.prefs.strumPattern = preset.pattern;
+          save();
+          renderSetup();
+        });
+        presets.appendChild(chip);
+      });
+
+      // Tapping a slot cycles: no strum -> down -> up -> no strum.
+      renderCells(byId('sgEdit'), pattern, i => {
+        const next = { '-': 'D', D: 'U', U: '-' };
+        const chars = state.prefs.strumPattern.split('');
+        chars[i] = next[chars[i]];
+        state.prefs.strumPattern = chars.join('');
+        save();
+        renderSetup();
+      });
+
+      byId('sgBpm').textContent = state.prefs.strumBpm;
+      byId('sgBars').value = String(state.prefs.strumBars);
+      const best = state.strum[bestKey()];
+      byId('sgBestLine').textContent = best ? `Best with this pattern and tempo: ${best.score}% on time` : NBSP;
+      byId('sgCalib').hidden = state.prefs.strumLatency == null;
+    }
+
+    document.querySelectorAll('[data-sbpm]').forEach(button => button.addEventListener('click', () => {
+      state.prefs.strumBpm = clamp(state.prefs.strumBpm + +button.dataset.sbpm, 40, 140);
+      save();
+      renderSetup();
+    }));
+    byId('sgBars').addEventListener('change', e => {
+      state.prefs.strumBars = +e.target.value;
+      save();
+    });
+
+    // which: 'setup' | 'run' | 'calibDone' | 'done'
+    function panel(which) {
+      byId('sgSetup').hidden = which !== 'setup';
+      byId('sgRun').hidden = which !== 'run';
+      byId('sgCalibDone').hidden = which !== 'calibDone';
+      byId('sgDone').hidden = which !== 'done';
+    }
+
+    // Metronome click, higher than the drill's so the strum detector's filter removes it.
+    function strumClick(time, accent) {
+      const ctx = Engine.ctx;
+      const osc = ctx.createOscillator();
+      const amp = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = accent ? 4000 : 3200;
+      amp.gain.setValueAtTime(0.0001, time);
+      amp.gain.exponentialRampToValueAtTime(accent ? 0.6 : 0.4, time + 0.002);
+      amp.gain.exponentialRampToValueAtTime(0.0001, time + 0.04);
+      osc.connect(amp);
+      amp.connect(ctx.destination);
+      osc.start(time);
+      osc.stop(time + 0.05);
+    }
+
+    // ---- running (session and timing check share the clock, clicks and detector)
+    async function begin(kind) {
+      const pattern = state.prefs.strumPattern;
+      if (kind === 'play' && !/[DU]/.test(pattern)) {
+        toast('Put at least one strum into the pattern.');
+        return;
+      }
+      if (!(await startMic())) return;
+      const ctx = Engine.ctx;
+      const bpm = kind === 'calib' ? CALIB_BPM : state.prefs.strumBpm;
+      const beat = 60 / bpm;
+      const eighth = beat / 2;
+      const playBeats = kind === 'calib' ? CALIB_CLICKS : state.prefs.strumBars * 4;
+      run = {
+        kind,
+        pattern,
+        bpm,
+        bars: state.prefs.strumBars,
+        beat,
+        eighth,
+        t0: ctx.currentTime + 0.4,                   // first count-in click
+        start: 0,                                    // first click after the count-in (set below)
+        totalBeats: COUNT_IN_BEATS + playBeats,
+        nextBeat: 0,                                 // next click to schedule
+        latency: kind === 'calib' ? 0 : state.prefs.strumLatency,
+        detector: Music.createOnsetDetector(ctx.sampleRate, { refractory: clamp(eighth * 0.6, 0.09, 0.3) }),
+        slots: [],                                   // play: one entry per eighth note
+        extras: 0,
+        recent: [],                                  // play: last judged strums for the meter
+        calibOffsets: new Array(CALIB_CLICKS).fill(null),
+        shownBar: -1,
+      };
+      run.start = run.t0 + COUNT_IN_BEATS * beat;
+      run.end = run.t0 + run.totalBeats * beat;
+      if (kind === 'play') {
+        for (let i = 0; i < run.bars * SLOTS; i++) {
+          run.slots.push({ expect: pattern[i % SLOTS], result: null, offset: 0 });
+        }
+      }
+      Engine.samplesUntil = 0; // start the sample stream afresh
+      run.timer = setInterval(schedule, 25);
+      schedule();
+
+      const isCalib = kind === 'calib';
+      byId('sgRunHint').hidden = !isCalib;
+      byId('sgRunHint').textContent = 'Timing check: after the 4 count-in clicks, strum once on every click (muted strings are fine).';
+      byId('sgPattern').hidden = isCalib;
+      byId('sgMeter').hidden = isCalib;
+      byId('sgFeedback').textContent = NBSP;
+      byId('sgFeedback').className = 'sg-feedback';
+      run.cells = isCalib ? [] : renderCells(byId('sgPattern'), pattern);
+      byId('sgMeter').querySelectorAll('.tm-dot').forEach(dot => dot.remove());
+      const zone = 100 * Music.onTimeWindow(eighth) / eighth; // meter spans ±half an eighth
+      byId('sgMeter').querySelector('.tm-zone').style.cssText = `left:${50 - zone}%;width:${2 * zone}%`;
+      panel('run');
+      run.raf = requestAnimationFrame(draw);
+    }
+
+    function schedule() {
+      const ctx = Engine.ctx;
+      while (run && run.nextBeat < run.totalBeats && run.t0 + run.nextBeat * run.beat < ctx.currentTime + 0.12) {
+        const beat = run.nextBeat;
+        strumClick(run.t0 + beat * run.beat, beat % 4 === 0);
+        run.nextBeat++;
+      }
+    }
+
+    function draw() {
+      if (!run) return;
+      const now = Engine.ctx.currentTime;
+      if (now < run.start) {
+        const left = Math.max(1, Math.ceil((run.start - now) / run.beat));
+        byId('sgProgress').textContent = `Get ready… ${left}`;
+      } else if (run.kind === 'calib') {
+        const click = Math.min(CALIB_CLICKS, Math.floor((now - run.start) / run.beat) + 1);
+        byId('sgProgress').textContent = `Strum on the click: ${click} of ${CALIB_CLICKS}`;
+      } else {
+        drawPlay(now);
+      }
+      if (now >= run.end + 0.6) {
+        finish();
+        return;
+      }
+      run.raf = requestAnimationFrame(draw);
+    }
+
+    function drawPlay(now) {
+      const slotNow = Math.floor((now - run.start) / run.eighth + 0.5); // nearest slot
+      const bar = clamp(Math.floor(slotNow / SLOTS), 0, run.bars - 1);
+      byId('sgProgress').textContent = `Bar ${bar + 1} of ${run.bars}`;
+
+      // Strums not heard by now (allowing for the delay and the analysis) are missed.
+      run.slots.forEach((slot, i) => {
+        if (slot.expect === '-' || slot.result) return;
+        if (now > run.start + (i + 0.5) * run.eighth + run.latency + MISS_GRACE) {
+          slot.result = 'miss';
+          showJudgement(slot, null);
+        }
+      });
+
+      run.cells.forEach((cell, i) => {
+        const slot = run.slots[bar * SLOTS + i];
+        const result = slot.result || '';
+        cell.className = 'slot' + (slot.expect === '-' ? ' rest' : '') + (i % 2 === 0 ? ' on-beat' : '') +
+          (result ? ' ' + result : '') + (bar * SLOTS + i === slotNow ? ' cur' : '');
+        const notes = { ontime: '✓', early: 'early', late: 'late', miss: '?', extra: 'extra' };
+        cell.querySelector('.note').textContent = notes[result] || NBSP;
+      });
+    }
+
+    // The big feedback line and the timing meter for one judged strum (offset in seconds).
+    function showJudgement(slot, offset) {
+      const feedback = byId('sgFeedback');
+      const ms = offset == null ? 0 : Math.round(Math.abs(offset) * 1000);
+      const texts = {
+        ontime: 'On time',
+        early: `${ms} ms early`,
+        late: `${ms} ms late`,
+        miss: 'Not heard',
+        extra: 'Extra strum',
+      };
+      feedback.textContent = texts[slot.result];
+      feedback.className = 'sg-feedback ' + (slot.result === 'ontime' ? 'good' : 'bad');
+      restartFlash(feedback);
+
+      if (offset == null) return;
+      run.recent.push({ offset, result: slot.result });
+      if (run.recent.length > METER_DOTS) run.recent.shift();
+      const meter = byId('sgMeter');
+      meter.querySelectorAll('.tm-dot').forEach(dot => dot.remove());
+      run.recent.forEach((strum, i) => {
+        const dot = document.createElement('span');
+        const latest = i === run.recent.length - 1;
+        dot.className = 'tm-dot ' + (strum.result === 'ontime' ? 'good' : 'bad') + (latest ? ' latest' : '');
+        dot.style.left = clamp(50 + 100 * strum.offset / run.eighth, 2, 98) + '%';
+        dot.style.opacity = String(0.35 + 0.65 * (i + 1) / run.recent.length);
+        meter.appendChild(dot);
+      });
+    }
+
+    function onFrame(frame) {
+      if (!run || currentTab !== 'strum' || !frame.samples) return;
+      const { data, endTime } = frame.samples;
+      const sampleRate = Engine.ctx.sampleRate;
+      run.detector.process(data).forEach(onset => {
+        // Onset sample index -> AudioContext time: the detector has seen samplesFed samples,
+        // the last of which is at endTime.
+        const time = endTime - (run.detector.samplesFed - onset.sample) / sampleRate;
+        if (run.kind === 'calib') onCalibStrum(time);
+        else onStrum(time - run.latency);
+      });
+    }
+    Engine.listeners.add(onFrame);
+
+    // A strum at `time` (already corrected for the phone's delay) during a session.
+    function onStrum(time) {
+      const position = (time - run.start) / run.eighth;
+      const index = Math.round(position);
+      if (index < 0 || index >= run.slots.length) return; // count-in or after the end
+      const slot = run.slots[index];
+      const offset = (position - index) * run.eighth;
+      if (slot.expect === '-' || slot.result) {
+        // A strum where the pattern has none, or a second strum for the same slot.
+        run.extras++;
+        if (slot.expect === '-') slot.result = 'extra';
+        showJudgement({ result: 'extra' }, null);
+        return;
+      }
+      slot.result = Music.classifyOffset(offset, run.eighth);
+      slot.offset = offset;
+      showJudgement(slot, offset);
+      markDay();
+    }
+
+    // A strum during the timing check: delay after the click it belongs to. Allows strums up
+    // to a quarter beat before a click and delays up to 0.75 beat (750 ms at 60 BPM) after it.
+    function onCalibStrum(time) {
+      const click = Math.floor((time - run.start) / run.beat + 0.25);
+      if (click < 0 || click >= CALIB_CLICKS || run.calibOffsets[click] != null) return;
+      run.calibOffsets[click] = time - (run.start + click * run.beat);
+      byId('sgFeedback').textContent = '♪';
+      byId('sgFeedback').className = 'sg-feedback good';
+      restartFlash(byId('sgFeedback'));
+    }
+
+    const median = values => {
+      const sorted = values.slice().sort((a, b) => a - b);
+      const mid = sorted.length >> 1;
+      return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+    };
+
+    // ---- results
+    function finish() {
+      const finished = run;
+      stop(false);
+      if (finished.kind === 'calib') finishCalib(finished);
+      else finishPlay(finished);
+    }
+
+    function finishCalib(finished) {
+      const offsets = finished.calibOffsets.filter(offset => offset != null);
+      let line;
+      let ok = false;
+      if (offsets.length < CALIB_MIN_STRUMS) {
+        line = `Only ${offsets.length} of ${CALIB_CLICKS} strums were heard. Strum a bit louder, one strum per click, and try again.`;
+      } else {
+        const latency = median(offsets);
+        const spread = median(offsets.map(offset => Math.abs(offset - latency)));
+        if (latency < -0.05 || latency > MAX_LATENCY) {
+          line = 'That didn\'t look like one strum per click. Try again, strumming right on each click.';
+        } else {
+          ok = true;
+          state.prefs.strumLatency = Math.max(0, latency);
+          save();
+          line = `Your phone's sound delay is about ${Math.round(state.prefs.strumLatency * 1000)} ms. ` +
+            'The app takes it off every strum.';
+          if (spread > CALIB_UNEVEN) line += ' Your strums were a bit uneven, so you may want to check again.';
+        }
+      }
+      byId('sgCalibLine').textContent = line;
+      byId('sgCalibGo').hidden = !ok;
+      panel('calibDone');
+    }
+
+    function finishPlay(finished) {
+      const strums = finished.slots.filter(slot => slot.expect !== '-');
+      const count = result => strums.filter(slot => slot.result === result).length;
+      const onTime = count('ontime');
+      const score = strums.length ? Math.round(100 * onTime / strums.length) : 0;
+      const key = `${finished.pattern} @ ${finished.bpm}`;
+      const prev = state.strum[key];
+      const isBest = !prev || score > prev.score;
+      if (isBest) state.strum[key] = { score, at: Date.now() };
+      addRecent(`Strumming ${patternLabel(finished.pattern)} @ ${finished.bpm} BPM: ${score}% on time`);
+      save();
+
+      byId('sgScore').textContent = score;
+      let line = `${onTime} of ${strums.length} strums on time at ${finished.bpm} BPM.`;
+      if (isBest && prev) line += ' New best!';
+      else if (prev) line += ` Best: ${prev.score}%.`;
+      if (score >= 85) line += ' Try 5 BPM faster next time.';
+      else if (score < 50) line += ' Try 5–10 BPM slower.';
+      byId('sgDoneLine').textContent = line;
+
+      const counts = byId('sgCounts');
+      counts.innerHTML = '';
+      [['On time', onTime, 'good'], ['Early', count('early'), 'bad'], ['Late', count('late'), 'bad'],
+        ['Not heard', count('miss'), 'bad'], ['Extra', finished.extras, 'bad']].forEach(([label, n, tone]) => {
+        const item = document.createElement('span');
+        item.className = 'sg-count' + (n ? ' ' + tone : '');
+        item.innerHTML = `<b>${n}</b>${label}`;
+        counts.appendChild(item);
+      });
+
+      byId('sgTendency').textContent = tendencyText(strums);
+      renderSlotStats(finished);
+      panel('done');
+    }
+
+    // Rushing or dragging: the median offset of all strums that were heard.
+    function tendencyText(strums) {
+      const offsets = strums.filter(slot => ['ontime', 'early', 'late'].includes(slot.result)).map(slot => slot.offset);
+      if (offsets.length < 6) return '';
+      const typical = median(offsets);
+      const ms = Math.round(Math.abs(typical) * 1000);
+      if (typical < -RUSH_DRAG) return `You tend to rush: your strums come about ${ms} ms before the click.`;
+      if (typical > RUSH_DRAG) return `You tend to drag: your strums come about ${ms} ms after the click.`;
+      return 'No rushing or dragging: your strums are centred on the beat.';
+    }
+
+    // "2" for a beat, "the & after 2" for the eighth note between beats.
+    function slotName(i) {
+      return i % 2 === 0 ? `"${Music.COUNT_LABELS[i]}"` : `the "&" after ${Music.COUNT_LABELS[i - 1]}`;
+    }
+
+    // Share of strums on time for each slot of the pattern, over all bars.
+    function renderSlotStats(finished) {
+      const cells = renderCells(byId('sgSlotStats'), finished.pattern);
+      const shares = [];
+      cells.forEach((cell, i) => {
+        if (finished.pattern[i] === '-') return;
+        let onTime = 0, total = 0;
+        for (let s = i; s < finished.slots.length; s += SLOTS) {
+          total++;
+          if (finished.slots[s].result === 'ontime') onTime++;
+        }
+        const pct = Math.round(100 * onTime / total);
+        shares.push({ i, pct });
+        cell.querySelector('.note').textContent = pct + '%';
+        cell.classList.add(pct >= 70 ? 'ontime' : 'weak');
+      });
+      const tip = byId('sgSlotTip');
+      tip.textContent = '';
+      if (shares.length > 1) {
+        const lowest = Math.min(...shares.map(share => share.pct));
+        const highest = Math.max(...shares.map(share => share.pct));
+        if (highest - lowest >= 15) {
+          const weakest = shares.filter(share => share.pct === lowest);
+          const strokes = new Set(weakest.map(share => finished.pattern[share.i]));
+          let what = strokes.size === 1 ? STROKE_NAME[finished.pattern[weakest[0].i]] : 'strum';
+          if (weakest.length > 1) what += 's';
+          tip.textContent = `Weakest: the ${what} on ${joinWithAnd(weakest.map(share => slotName(share.i)))} ` +
+            `(${lowest}% on time).`;
+        }
+      }
+    }
+
+    // toSetup = false: stop quietly (tab change). A results screen is left alone.
+    function stop(toSetup = true) {
+      if (!run) {
+        if (toSetup) panel('setup');
+        return;
+      }
+      clearInterval(run.timer);
+      cancelAnimationFrame(run.raf);
+      run = null;
+      if (toSetup || !byId('sgRun').hidden) {
+        renderSetup();
+        panel('setup');
+      }
+    }
+
+    // Start: the first time, measure the phone's delay first.
+    byId('sgStart').addEventListener('click', () => begin(state.prefs.strumLatency == null ? 'calib' : 'play'));
+    byId('sgCalib').addEventListener('click', () => begin('calib'));
+    byId('sgCalibAgain').addEventListener('click', () => begin('calib'));
+    byId('sgCalibGo').addEventListener('click', () => begin('play'));
+    byId('sgStop').addEventListener('click', () => stop(true));
+    byId('sgAgain').addEventListener('click', () => begin('play'));
+    byId('sgChange').addEventListener('click', () => {
+      renderSetup();
+      panel('setup');
+    });
+
+    // currentRun: for the test harness (the clock of the session in progress).
+    return { renderSetup, stop, patternLabel, currentRun: () => run };
+  })();
+
+  tabHandlers.strum = () => {
+    if (byId('sgSetup').hidden === false) Strum.renderSetup();
+  };
+
   // ===================================================================== progress
 
   // "just now", "5 min ago", "3 h ago", "yesterday", "4 days ago".
@@ -1666,6 +2152,13 @@
       .map(([seq, entry]) => [`${seq} BPM: ${entry.score}/${entry.of}`, ago(entry.at)]);
     renderList(byId('sMetro'), metroRows, 'No metronome drills yet.');
 
+    const strumRows = Object.entries(state.strum)
+      .map(([key, entry]) => {
+        const [pattern, bpm] = key.split(' @ ');
+        return [`${Strum.patternLabel(pattern)} @ ${bpm} BPM: ${entry.score}%`, ago(entry.at)];
+      });
+    renderList(byId('sStrum'), strumRows, 'No strumming yet.');
+
     const recentRows = state.recent.map(entry => [entry.text, ago(entry.at)]);
     renderList(byId('sRecent'), recentRows, 'Nothing yet. Go play!');
 
@@ -1713,11 +2206,19 @@
     window.__fretTestMode = true;
     window.fretTest = {
       Engine,
+      Strum,
       S: state,
       start: () => Engine.start(true),
       chord(key) {
         const freqs = Music.chordNotesMidi(Music.CHORD_BY_KEY[key]).map(Music.midiToFreq);
         pluck(freqs, { dest: Engine.analyser, gain: 0.6, dur: 3 });
+      },
+      // A strum at AudioContext time `at`: a down-strum of all strings of the chord, or a lighter
+      // up-strum of the top three strings.
+      strumAt(at, { key = 'G', up = false, gain = 0.6 } = {}) {
+        let freqs = Music.chordNotesMidi(Music.CHORD_BY_KEY[key]).map(Music.midiToFreq);
+        if (up) freqs = freqs.slice(-3).reverse();
+        pluck(freqs, { dest: Engine.analyser, gain: up ? gain * 0.5 : gain, dur: 2, strum: 0.008, at });
       },
       note(freq) {
         pluck([freq], { dest: Engine.analyser, gain: 0.5, dur: 3 });

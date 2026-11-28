@@ -150,6 +150,70 @@
     </div>
   </section>
 
+  <!-- STRUMMING -->
+  <section id="view-strum" class="view" data-view="strum" hidden>
+    <div id="sgSetup" class="card setup">
+      <p class="fine">Strum the pattern along with the metronome. Only your timing is checked, not the chord: hold any chord, or mute the strings with your fretting hand.</p>
+      <div>
+        <span class="lbl">Pattern</span>
+        <div class="chips" id="sgPresets"></div>
+      </div>
+      <div>
+        <span class="lbl">Tap a slot to change it</span>
+        <div class="pattern edit" id="sgEdit"></div>
+      </div>
+      <div class="controls">
+        <div class="stepper">
+          <span class="lbl">Tempo</span>
+          <button type="button" class="step" data-sbpm="-5" aria-label="Slower">−</button>
+          <output id="sgBpm">60</output><span class="unit">BPM</span>
+          <button type="button" class="step" data-sbpm="5" aria-label="Faster">+</button>
+        </div>
+        <div class="stepper">
+          <span class="lbl">Bars</span>
+          <select id="sgBars"><option>4</option><option selected>8</option><option>16</option></select>
+        </div>
+      </div>
+      <button class="btn primary wide" id="sgStart" type="button">Start strumming</button>
+      <p class="fine" id="sgBestLine">&nbsp;</p>
+      <p class="fine">The app hears <em>when</em> you strum, not whether it's down or up.
+        <button class="link-btn inline" id="sgCalib" type="button">Redo timing check</button></p>
+    </div>
+
+    <div id="sgRun" class="card run" hidden>
+      <div class="run-head"><span id="sgProgress">Get ready…</span><button class="btn ghost small" id="sgStop" type="button">Stop</button></div>
+      <p class="fine" id="sgRunHint" hidden></p>
+      <div class="pattern big" id="sgPattern"></div>
+      <div class="sg-feedback" id="sgFeedback" aria-live="polite">&nbsp;</div>
+      <div class="timing-meter" id="sgMeter" aria-hidden="true">
+        <div class="tm-zone"></div><div class="tm-centre"></div>
+        <span class="tm-label early">early</span><span class="tm-label late">late</span>
+      </div>
+    </div>
+
+    <div id="sgCalibDone" class="card done" hidden>
+      <div class="eyebrow">Timing check done</div>
+      <p id="sgCalibLine"></p>
+      <button class="btn primary wide" id="sgCalibGo" type="button">Start strumming</button>
+      <button class="btn ghost wide" id="sgCalibAgain" type="button">Check again</button>
+    </div>
+
+    <div id="sgDone" class="card done" hidden>
+      <div class="eyebrow">Strumming finished</div>
+      <div class="big-stat"><span id="sgScore">0</span><small>% on time</small></div>
+      <p id="sgDoneLine" class="fine"></p>
+      <div class="sg-counts" id="sgCounts"></div>
+      <p id="sgTendency"></p>
+      <div>
+        <div class="stats-head">Per slot (% on time)</div>
+        <div class="pattern" id="sgSlotStats"></div>
+        <p class="fine stat-tip" id="sgSlotTip"></p>
+      </div>
+      <button class="btn primary wide" id="sgAgain" type="button">Again</button>
+      <button class="btn ghost wide" id="sgChange" type="button">Change pattern or tempo</button>
+    </div>
+  </section>
+
   <!-- PROGRESS -->
   <section id="view-progress" class="view" data-view="progress" hidden>
     <div class="stats">
@@ -170,6 +234,10 @@
     <div class="card list-card">
       <h3>Metronome bests</h3>
       <ul id="sMetro" class="plain"></ul>
+    </div>
+    <div class="card list-card">
+      <h3>Strumming bests</h3>
+      <ul id="sStrum" class="plain"></ul>
     </div>
     <div class="card list-card">
       <h3>Recent sessions</h3>
@@ -197,6 +265,7 @@
   <button type="button" data-tab="tune" aria-current="page"><svg viewBox="0 0 24 24"><path d="M4 18a8 8 0 1 1 16 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M12 18l4-6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>Tuner</button>
   <button type="button" data-tab="chords"><svg viewBox="0 0 24 24"><path d="M6 3v18M10 3v18M14 3v18M18 3v18M4 8h16M4 13h16" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="10" cy="10.5" r="2" fill="currentColor"/><circle cx="14" cy="15.5" r="2" fill="currentColor"/></svg>Chords</button>
   <button type="button" data-tab="drills"><svg viewBox="0 0 24 24"><path d="M8 21h8l-2.5-17h-3z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 15l5-8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>Drills</button>
+  <button type="button" data-tab="strum"><svg viewBox="0 0 24 24"><path d="M7 4v12M7 16l-3-3M7 16l3-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M17 20V8M17 8l-3 3M17 8l3 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Strum</button>
   <button type="button" data-tab="progress"><svg viewBox="0 0 24 24"><path d="M5 20V12M10 20V6M15 20v-9M20 20V4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>Progress</button>
 </nav>
 

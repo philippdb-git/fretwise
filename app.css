@@ -526,7 +526,7 @@ ul.plain li.empty { color: var(--muted); font-size: .9rem; justify-content: flex
 /* ---------------------------------------------------------------- tab bar */
 .tabbar {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 5;
-  display: grid; grid-template-columns: repeat(4, 1fr);
+  display: grid; grid-template-columns: repeat(5, 1fr);
   background: rgba(255,255,255,.96); backdrop-filter: blur(8px);
   border-top: 1px solid var(--line);
   padding-bottom: env(safe-area-inset-bottom, 0px);
@@ -686,4 +686,85 @@ ul.plain li.empty { color: var(--muted); font-size: .9rem; justify-content: flex
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   margin-bottom: 10px;
+}
+
+/* ---------------------------------------------------------------- strumming */
+.link-btn.inline { min-height: 0; padding: 0; font-size: inherit; }
+/* Eight eighth-note slots of a pattern: count label, stroke arrow, status note. */
+.pattern { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; }
+.slot {
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  padding: 6px 0 4px;
+  border-radius: 10px;
+  border: 2px solid var(--line);
+  background: var(--surface);
+  min-width: 0;
+}
+button.slot { min-height: 72px; }
+.slot .count { font-size: .75rem; font-weight: 700; color: var(--muted); }
+.slot.on-beat .count { color: var(--ink); }
+.slot .glyph { font-size: 1.5rem; font-weight: 800; line-height: 1.1; }
+.slot.rest .glyph { color: var(--muted); }
+.slot .note { font-size: .68rem; font-weight: 750; min-height: 1.1em; white-space: nowrap; }
+.pattern.big .slot .glyph { font-size: 2.1rem; }
+.slot.cur { border-color: var(--accent); background: var(--accent-soft); }
+.slot.ontime { background: var(--good); border-color: var(--good); color: #fff; }
+.slot.ontime .count, .slot.ontime .glyph { color: #fff; }
+.slot.early, .slot.late, .slot.weak { border-color: var(--bad); color: var(--bad); }
+.slot.miss, .slot.extra { background: var(--bad-soft); border-color: var(--bad); color: var(--bad); }
+.slot.cur.ontime, .slot.cur.early, .slot.cur.late, .slot.cur.miss { box-shadow: 0 0 0 2px var(--accent); }
+
+.sg-feedback {
+  text-align: center;
+  font-size: 1.6rem;
+  font-weight: 800;
+  min-height: 2.2rem;
+}
+.sg-feedback.good { color: var(--good); }
+.sg-feedback.bad { color: var(--bad); }
+
+/* Timing meter: early on the left, late on the right, the on-time zone in the middle. */
+.timing-meter {
+  position: relative;
+  height: 44px;
+  margin: 0 4px 18px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+.tm-zone { position: absolute; top: 0; bottom: 0; background: var(--good-soft); }
+.tm-centre { position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; margin-left: -1px; background: var(--good); }
+.tm-label { position: absolute; top: 100%; margin-top: 2px; font-size: .75rem; font-weight: 650; color: var(--muted); }
+.tm-label.early { left: 0; }
+.tm-label.late { right: 0; }
+.tm-dot {
+  position: absolute; top: 50%;
+  width: 12px; height: 12px; margin: -6px 0 0 -6px;
+  border-radius: 50%;
+  border: 2px solid var(--surface);
+}
+.tm-dot.good { background: var(--good); }
+.tm-dot.bad { background: var(--bad); }
+.tm-dot.latest { width: 20px; height: 20px; margin: -10px 0 0 -10px; }
+
+.sg-counts { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+.sg-count {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding: 6px 2px; line-height: 1.15; text-align: center;
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: .72rem; font-weight: 650;
+}
+.sg-count b { font-size: 1.3rem; color: var(--ink); }
+.sg-count.good { background: var(--good-soft); color: var(--good); }
+.sg-count.good b { color: var(--good); }
+.sg-count.bad { background: var(--bad-soft); color: var(--bad); }
+.sg-count.bad b { color: var(--bad); }
+#sgSlotStats { margin-top: 6px; }
+/* Feedback text pops instead of the blue ring, which would look like "good" for a late strum. */
+.sg-feedback.flash { animation: pop .25s ease-out; }
+@keyframes pop {
+  0% { transform: scale(1.18); }
+  100% { transform: scale(1); }
 }
