@@ -167,6 +167,14 @@
         setMicUi('on');
         return true;
       } catch (err) {
+        // If access was granted but something later failed, release the mic again so it
+        // doesn't stay on while the app shows "Mic off".
+        if (this.stream) this.stream.getTracks().forEach(track => track.stop());
+        this.stream = null;
+        if (this.src) {
+          this.src.disconnect();
+          this.src = null;
+        }
         setMicUi('err');
         showMicError(err);
         return false;
@@ -576,6 +584,7 @@
   const Practice = (() => {
     let current = null;       // chord being practised
     let count = 0;            // clean chords this session
+    let recordedCount = 0;    // part of `count` already written to the history
     let locked = false;       // true after a clean chord, until the next one is shown
     let lastMsgAt = 0;        // when the status hint last changed
     let order = 0;            // position in the list when not shuffling
@@ -583,6 +592,7 @@
     let hints = {};           // hint text -> how many body frames suggested it
     let detailAt = 0;         // when the detail line was last updated
     let lastJudge = null;     // latest judge result, for the detail line
+    let hintStrum = -1;       // strum (onsetId) the collected hints belong to
     const judge = strumJudge();
 
     const STRUM_PROMPT = 'Strum the chord and let it ring.';
@@ -681,10 +691,17 @@
       });
       detail(frame);
       if (locked) return;
+      // Hints and the peak level belong to one strum: start over when the sound goes
+      // quiet or when a new strum begins while the last one still rings.
       if (!frame.loud || !frame.chroma) {
         peak = 0;
         hints = {};
         return;
+      }
+      if (frame.onsetId !== hintStrum) {
+        hintStrum = frame.onsetId;
+        peak = 0;
+        hints = {};
       }
       peak = Math.max(peak, frame.rms);
 
@@ -804,8 +821,13 @@
     };
 
     return {
+      // Called when the page is hidden. That can happen several times in one session (for
+      // example when the page goes into the back/forward cache and comes back), so only the
+      // clean chords not yet recorded are added, instead of the whole count again.
       finish() {
-        if (count) addRecent(`Chord practice: ${count} clean`);
+        const newClean = count - recordedCount;
+        if (newClean > 0) addRecent(`Chord practice: ${newClean} clean`);
+        recordedCount = count;
       },
     };
   })();
@@ -1020,8 +1042,10 @@
       const ctx = Engine.ctx;
       while (run && run.nextBeat < run.total && run.t0 + run.nextBeat * run.beatDur < ctx.currentTime + 0.12) {
         const beat = run.nextBeat;
-        // Count-in accents every 4 beats; the drill accents the first beat of each chord.
-        const accent = beat < run.countIn ? beat % 4 === 0 : (beat - run.countIn) % run.beats === 0;
+        // Accent the first beat of each chord-length bar, in the count-in too, so the clicks
+        // match the beat dots (which cycle by beats per chord). The count-in is a whole number
+        // of such bars (4 or 8 beats), so counting from the very first beat lines up with both.
+        const accent = beat % run.beats === 0;
         click(run.t0 + beat * run.beatDur, accent);
         run.nextBeat++;
       }
@@ -1294,7 +1318,9 @@
         note: c.avg != null ? `${c.ok} clean · ${c.avg.toFixed(1)} s per change` : 'no clean change yet',
         // Faster average switch = better; the count only breaks ties.
         score: c.avg != null ? -c.avg + c.ok * 0.01 : -Infinity,
-        tip: `Practise switching to ${c.key}: it took you longest.`,
+        tip: c.avg != null
+          ? `Practise switching to ${c.key}: it took you longest.`
+          : `Practise switching to ${c.key}: it didn't come out clean yet.`,
       })));
 
       byId('oDoneLine').textContent = doneLine(isBest, prev);
