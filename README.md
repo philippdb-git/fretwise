@@ -49,9 +49,9 @@ With USB debugging on: `adb reverse tcp:8000 tcp:8000`, then open `http://localh
 - Some faults can't be heard reliably: a string whose note a lower string's overtone also produces
   (for example the open B in Em, or the high E in C) may still pass when muted.
 - If a chord isn't recognized, turn on **Show detection details** in Settings to see what the app hears.
-- Strumming practice only checks timing, not the chord or the strum direction. The first time,
-  a short timing check measures the phone's sound delay (speaker + mic) and takes it off every strum.
-  Redo it after switching to Bluetooth headphones or another phone.
+- Strumming practice only checks timing, not the chord or the strum direction. The phone's sound
+  delay (speaker + mic) is measured from the 4 count-in clicks of every session and taken off every
+  strum. With headphones the mic can't hear the clicks: use the timing check (strum on 8 clicks) instead.
 - Metronome drills play your chosen chords in a new random order every time (never the same chord twice in a row).
 
 ## Updating

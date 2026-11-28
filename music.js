@@ -709,6 +709,60 @@
     };
   }
 
+  // Finds where a short sine tone of `freq` Hz (a metronome click heard through the phone's
+  // own microphone) starts in `samples`. Returns the sample index, or null if no clear tone
+  // is there (for example with headphones on).
+  //
+  // It measures the power at exactly `freq` in short sliding windows (Goertzel algorithm).
+  // A click is a clear peak at that pitch: well above the level in the rest of the stretch,
+  // and well above the power at nearby pitches. A strum spreads over all pitches, so it
+  // doesn't pass the second test.
+  const TONE_WIN = 256;            // window length (about 5 ms at 48 kHz)
+  const TONE_HOP = 32;
+  const TONE_OVER_NOISE = 30;      // peak power must be 15 dB above the stretch's median
+  const TONE_CHECK_WIN = 1024;     // longer window for the tonal check (about 21 ms)
+  const TONE_SIDE_RATIOS = [0.7, 0.8, 0.9, 1.1, 1.2, 1.3];
+  const TONE_OVER_SIDES = 10;      // ... and 10 dB above the mean power at nearby pitches
+
+  function goertzelPower(samples, start, length, freq, sampleRate) {
+    const coeff = 2 * Math.cos(2 * Math.PI * freq / sampleRate);
+    let s1 = 0, s2 = 0;
+    for (let i = start; i < start + length; i++) {
+      const s0 = samples[i] + coeff * s1 - s2;
+      s2 = s1;
+      s1 = s0;
+    }
+    return (s1 * s1 + s2 * s2 - coeff * s1 * s2) / (length * length);
+  }
+
+  function findToneStart(samples, sampleRate, freq) {
+    const windows = Math.floor((samples.length - TONE_WIN) / TONE_HOP) + 1;
+    if (windows < 4) return null;
+    const power = new Float64Array(windows);
+    let peakIndex = 0;
+    for (let w = 0; w < windows; w++) {
+      power[w] = goertzelPower(samples, w * TONE_HOP, TONE_WIN, freq, sampleRate);
+      if (power[w] > power[peakIndex]) peakIndex = w;
+    }
+    const peak = power[peakIndex];
+    const median = Float64Array.from(power).sort()[windows >> 1];
+    if (!(peak > median * TONE_OVER_NOISE) || peak < 1e-10) return null;
+    // Tonal check over a longer stretch (about 21 ms from the peak), where random noise
+    // averages out: the click's pitch against the mean of six nearby pitches.
+    const checkStart = Math.min(peakIndex * TONE_HOP, samples.length - TONE_CHECK_WIN);
+    const tone = goertzelPower(samples, checkStart, TONE_CHECK_WIN, freq, sampleRate);
+    const sides = TONE_SIDE_RATIOS
+      .map(ratio => goertzelPower(samples, checkStart, TONE_CHECK_WIN, freq * ratio, sampleRate))
+      .reduce((sum, p) => sum + p, 0) / TONE_SIDE_RATIOS.length;
+    if (tone < sides * TONE_OVER_SIDES) return null;
+
+    // The first window at half the peak amplitude (a quarter of its power) is about half
+    // filled with the tone, so the tone starts half a window before that window's end.
+    let first = peakIndex;
+    while (first > 0 && power[first - 1] >= peak * 0.25) first--;
+    return first * TONE_HOP + TONE_WIN / 2;
+  }
+
   // Strumming patterns: one character per eighth note of a 4/4 bar.
   // 'D' = down-strum, 'U' = up-strum, '-' = no strum.
   const SLOTS_PER_BAR = 8;
@@ -730,7 +784,7 @@
   // ======================================================================
 
   const api = {
-    createOnsetDetector, SLOTS_PER_BAR, COUNT_LABELS, onTimeWindow, classifyOffset,
+    createOnsetDetector, findToneStart, SLOTS_PER_BAR, COUNT_LABELS, onTimeWindow, classifyOffset,
     createLevelTracker, createStrumJudge, SETTLE_MS, STRING_RING_DB, bandPeakDb, localFloorDb, stringProminences,
     NOTE_NAMES, STRINGS, CHORDS, CHORD_BY_KEY, LIBRARY, INTERVALS,
     chordTones, midiToFreq, freqToMidi, pitchClass, chordNotesMidi,

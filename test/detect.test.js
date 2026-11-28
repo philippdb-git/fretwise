@@ -218,5 +218,37 @@ for (const bpm of [60, 90, 120]) {
     `${extra} extra, worst timing error ${Math.round(worst * 1000)} ms`);
 }
 
+// ---------------------------------------------------------------- click delay
+// The strumming tab measures the phone's sound delay by finding its own metronome click in
+// the microphone signal. The click must be found to the millisecond, also under a loud strum,
+// and a strum alone must not look like a click.
+console.log('\nClick delay');
+function clickInto(out, at, freq, amp) {
+  for (let i = 0; i < 0.05 * SR && at + i < out.length; i++) {
+    const t = i / SR;
+    const envelope = t < 0.002 ? t / 0.002 : Math.exp(-(t - 0.002) * 120);
+    out[at + i] += amp * envelope * Math.sin(2 * Math.PI * freq * t);
+  }
+}
+{
+  const len = Math.round(0.73 * SR), at = Math.round(0.2 * SR);
+  const gNotes = Music.chordNotesMidi(Music.CHORD_BY_KEY.G).map(Music.midiToFreq);
+  const cases = [
+    ['quiet click', 0.02, false, true],
+    ['click under a loud strum', 0.05, true, true],
+    ['strum alone', 0, true, false],
+  ];
+  for (const [name, amp, withStrum, expectFound] of cases) {
+    const out = withStrum ? pluck(gNotes, len, 9).map(v => v * 0.4) : new Float32Array(len);
+    if (!withStrum) for (let i = 0; i < len; i++) out[i] = (Math.sin(i * 12.9898) * 43758.5453 % 1) * 0.002;
+    if (amp) clickInto(out, at, 3200, amp);
+    const found = Music.findToneStart(out, SR, 3200);
+    const errorMs = found == null ? null : (found - at) / SR * 1000;
+    const ok = expectFound ? errorMs != null && Math.abs(errorMs) < 3 : found == null;
+    if (!ok) fail++;
+    console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}: ${found == null ? 'no click' : errorMs.toFixed(1) + ' ms off'}`);
+  }
+}
+
 console.log(`\n${fail ? fail + ' failures' : 'all passed'}; wrong-chord accepts: ${wrongAccepts}`);
 process.exit(fail ? 1 : 0);

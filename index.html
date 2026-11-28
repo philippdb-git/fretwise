@@ -176,8 +176,9 @@
       </div>
       <button class="btn primary wide" id="sgStart" type="button">Start strumming</button>
       <p class="fine" id="sgBestLine">&nbsp;</p>
-      <p class="fine">The app hears <em>when</em> you strum, not whether it's down or up.
-        <button class="link-btn inline" id="sgCalib" type="button">Redo timing check</button></p>
+      <p class="fine">The app hears <em>when</em> you strum, not whether it's down or up. It measures your phone's
+        sound delay from the 4 count-in clicks, so keep the volume up.
+        Using headphones? <button class="link-btn inline" id="sgCalib" type="button">Do the timing check</button></p>
     </div>
 
     <div id="sgRun" class="card run" hidden>
@@ -204,6 +205,7 @@
       <p id="sgDoneLine" class="fine"></p>
       <div class="sg-counts" id="sgCounts"></div>
       <p id="sgTendency"></p>
+      <p id="sgDelayLine" class="fine"></p>
       <div>
         <div class="stats-head">Per slot (% on time)</div>
         <div class="pattern" id="sgSlotStats"></div>
