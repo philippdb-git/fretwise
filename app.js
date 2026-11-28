@@ -463,6 +463,39 @@
   }
   const LAG = 0.17; // seconds the FFT window trails the live sound
 
+  // Per-chord results at the end of a drill: one row per chord, weakest first.
+  // rows: [{key, ok, total, note, score?, tip?}] -> bar shows the clean share (blue) vs
+  // misses (red). Sorted by score (higher = better; defaults to the clean share).
+  function renderChordStats(el, rows) {
+    el.innerHTML = '';
+    if (!rows.length) return;
+    const score = r => (r.score != null ? r.score : r.ok / r.total);
+    rows = rows.slice().sort((a, b) => score(a) - score(b) || a.key.localeCompare(b.key));
+    const head = document.createElement('div');
+    head.className = 'stats-head';
+    head.textContent = 'Per chord';
+    el.appendChild(head);
+    rows.forEach(r => {
+      const row = document.createElement('div');
+      row.className = 'stat-row';
+      const name = document.createElement('span'); name.className = 'stat-chord'; name.textContent = r.key;
+      const bar = document.createElement('span'); bar.className = 'stat-bar';
+      const fill = document.createElement('span'); fill.className = 'stat-fill';
+      fill.style.width = (r.total ? Math.round(100 * r.ok / r.total) : 0) + '%';
+      bar.appendChild(fill);
+      const txt = document.createElement('span'); txt.className = 'stat-text'; txt.textContent = r.note;
+      row.append(name, bar, txt);
+      el.appendChild(row);
+    });
+    const weakest = rows[0];
+    if (rows.length > 1 && score(weakest) < score(rows[rows.length - 1])) {
+      const tip = document.createElement('p');
+      tip.className = 'fine stat-tip';
+      tip.textContent = weakest.tip || `Practise ${weakest.key} next: it was your weakest chord in this drill.`;
+      el.appendChild(tip);
+    }
+  }
+
   // ---------------------------------------------------------------- metronome drill
   const Metro = (() => {
     let run = null;
@@ -593,6 +626,12 @@
       $('mDoneLine').textContent = `${score} of ${r.rounds} changes clean at ${Math.round(60 / r.beatDur)} BPM.` +
         (isBest && prev ? ' New best!' : prev ? ` Best: ${prev.score}.` : '') +
         (score / r.rounds >= 0.85 ? ' Try 5 BPM faster next time.' : score / r.rounds < 0.5 ? ' Try 5–10 BPM slower.' : '');
+      const per = {};
+      r.results.forEach((ok, i) => {
+        const k = r.order[i]; per[k] = per[k] || { key: k, ok: 0, total: 0 };
+        per[k].total++; if (ok) per[k].ok++;
+      });
+      renderChordStats($('mStats'), Object.values(per).map(p => ({ ...p, note: `${p.ok} of ${p.total} clean · ${Math.round(100 * p.ok / p.total)}%` })));
       $('mDoneResults').innerHTML = '';
       r.results.forEach((ok, i) => {
         const e = document.createElement('div'); e.className = 'res ' + (ok ? 'ok' : 'miss'); e.textContent = r.order[i];
@@ -638,6 +677,7 @@
       run = {
         a: S.prefs.pairA, b: S.prefs.pairB, expect: Math.random() < 0.5 ? 0 : 1, count: 0, judge: strumJudge(),
         startAt: performance.now() + 3000, endAt: performance.now() + 63000,
+        lastChange: performance.now() + 3000, times: {},
       };
       $('oCount').textContent = '0';
       setChord(run.expect ? run.b : run.a);
@@ -658,6 +698,9 @@
       const key = run.expect ? run.b : run.a;
       const j = run.judge.feed(f, M.CHORD_BY_KEY[key]);
       if (j && j.clean) {
+        const now = performance.now();
+        (run.times[key] = run.times[key] || []).push((now - run.lastChange) / 1000);
+        run.lastChange = now;
         run.count++; run.expect ^= 1; run.judge.reset(); S.clean++; markDay();
         $('oCount').textContent = run.count;
         setChord(run.expect ? run.b : run.a);
@@ -673,6 +716,19 @@
       addRecent(`One minute ${r.a} ⇄ ${r.b}: ${r.count}`);
       save();
       $('oScore').textContent = r.count;
+      // Both chords come up equally often, so compare by count and by average switch time.
+      const rowsO = [r.a, r.b].map(k => {
+        const t = r.times[k] || [];
+        const avg = t.length ? t.reduce((x, y) => x + y, 0) / t.length : null;
+        return { key: k, ok: t.length, avg };
+      });
+      const most = Math.max(1, ...rowsO.map(x => x.ok));
+      renderChordStats($('oStats'), rowsO.map(x => ({
+        key: x.key, ok: x.ok, total: most,
+        note: x.avg != null ? `${x.ok} clean · ${x.avg.toFixed(1)} s per change` : 'no clean change yet',
+        score: x.avg != null ? -x.avg + x.ok * 0.01 : -Infinity,
+        tip: `Practise switching to ${x.key}: it took you longest.`,
+      })));
       $('oDoneLine').textContent = isBest && prev != null ? `New best! Previous: ${prev}.` : prev != null ? `Your best is ${prev}.` : 'First score saved. Beat it next time.';
       panel('done');
     }
