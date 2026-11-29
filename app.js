@@ -1702,10 +1702,21 @@
       return heard;
     }
 
+    // Many phones report a much too small output delay (one measured 125 ms round trip but
+    // reported 24 ms output). The measured round trip is speaker delay + mic delay; the mic
+    // part is usually short, so the screen is shifted by at least the round trip minus a
+    // typical mic delay. If that overshoots a little, strums along with the screen come out
+    // slightly late, still well inside the on-time window.
+    const TYPICAL_MIC_DELAY = 0.03;
+    function screenDelayFromMeasurement() {
+      const measured = run.kind === 'calib' ? state.prefs.strumLatency : run.latency;
+      return measured ? Math.max(0, measured - TYPICAL_MIC_DELAY) : 0;
+    }
+
     function draw() {
       if (!run) return;
       const now = Engine.ctx.currentTime; // for judging: strums are timed on this clock
-      const heard = heardTime();          // for the screen
+      const heard = Math.min(heardTime(), now - screenDelayFromMeasurement()); // for the screen
       if (run.capture && run.capture.screenLead.length < 3000) run.capture.screenLead.push(+(now - heard).toFixed(4));
       if (heard < run.start) {
         const left = Math.max(1, Math.ceil((run.start - heard) / run.beat));
@@ -1724,7 +1735,10 @@
     }
 
     function drawPlay(now, heard) {
-      const slotNow = Math.floor((heard - run.start) / run.eighth + 0.5); // nearest slot
+      // The slot whose time has come: it lights up exactly when its click is heard, so you can
+      // strum as it lights up. (Lighting up the nearest slot instead made it change half an
+      // eighth note early, and strumming with the screen came out about 100 ms early.)
+      const slotNow = Math.floor((heard - run.start) / run.eighth);
       const bar = clamp(Math.floor(slotNow / SLOTS), 0, run.bars - 1);
       byId('sgProgress').textContent = `Bar ${bar + 1} of ${run.bars}`;
 

@@ -169,6 +169,7 @@ function strumTake(bpm, bars, seed) {
   const out = new Float32Array(len);
   let rnd = seed;
   const rand = () => ((rnd = (rnd * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < len; i++) out[i] = (rand() - 0.5) * 0.001; // quiet room noise, never exact silence
   const expected = [];
   const gNotes = Music.chordNotesMidi(Music.CHORD_BY_KEY.G).map(Music.midiToFreq);
   const pattern = 'D-DU-UDU';

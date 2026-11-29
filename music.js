@@ -637,6 +637,11 @@
     let sampleIndex = 0;         // samples fed so far
     let lastOnsetSample = -Infinity;
     const FLOOR_RISE_PER_HOP = 4 * ONSET_HOP / sampleRate;
+    // Phones sometimes deliver a short stretch of pure digital silence (an audio dropout).
+    // The sound coming back after it is a huge jump but no strum, so no onset is reported
+    // while a silent hop is among the recent hops.
+    let rawSum = 0;
+    let lastSilentHop = -Infinity;
 
     const back = k => (hopsDone - 1 - k + ONSET_HISTORY * 4) % ONSET_HISTORY; // index k hops back
 
@@ -665,13 +670,15 @@
         band.db[slot] = 10 * Math.log10(energy + 1e-12);
         band.sum = 0;
       });
+      if (rawSum === 0) lastSilentHop = hopsDone;
+      rawSum = 0;
       hopsDone++;
       count = 0;
       if (hopsDone < ONSET_HISTORY) return;
 
       // Every band updates its noise floor, so evaluate all of them before picking one.
       const rises = bands.map(bandRise).filter(Boolean);
-      if (!rises.length) return;
+      if (!rises.length || hopsDone - lastSilentHop <= ONSET_HISTORY) return;
       const hopEndSample = sampleIndex;
       if ((hopEndSample - lastOnsetSample) / sampleRate < refractory) return;
       const best = rises.reduce((a, b) => (b.rise > a.rise ? b : a));
@@ -694,6 +701,7 @@
         const onsets = [];
         for (let i = 0; i < samples.length; i++) {
           let x = samples[i];
+          rawSum += x * x;
           for (const cut of topCut) x = cut(x);
           for (const band of bands) {
             const y = band.filter(x);
