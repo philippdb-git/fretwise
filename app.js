@@ -1682,17 +1682,35 @@
       }
     }
 
+    // The AudioContext time of the sound coming out of the speaker right now. The context
+    // clock (currentTime) runs ahead of what you hear by the output delay (on Android often
+    // around 100 ms), so the screen follows this clock: a count or highlight then changes
+    // when you hear the click, not when the phone sends it. Otherwise you'd strum along with
+    // the screen, early compared with the sound.
+    function heardTime() {
+      const ctx = Engine.ctx;
+      const fallback = ctx.currentTime - (ctx.outputLatency || ctx.baseLatency || 0);
+      if (!ctx.getOutputTimestamp) return fallback;
+      const stamp = ctx.getOutputTimestamp();
+      if (!(stamp.contextTime > 0 && stamp.performanceTime > 0)) return fallback;
+      const heard = stamp.contextTime + (performance.now() - stamp.performanceTime) / 1000;
+      // Sound can't be heard before it is made, and a delay over 0.5 s means a stale timestamp.
+      if (heard > ctx.currentTime || heard < ctx.currentTime - 0.5) return fallback;
+      return heard;
+    }
+
     function draw() {
       if (!run) return;
-      const now = Engine.ctx.currentTime;
-      if (now < run.start) {
-        const left = Math.max(1, Math.ceil((run.start - now) / run.beat));
+      const now = Engine.ctx.currentTime; // for judging: strums are timed on this clock
+      const heard = heardTime();          // for the screen
+      if (heard < run.start) {
+        const left = Math.max(1, Math.ceil((run.start - heard) / run.beat));
         byId('sgProgress').textContent = `Get ready… ${left}`;
       } else if (run.kind === 'calib') {
-        const click = Math.min(CALIB_CLICKS, Math.floor((now - run.start) / run.beat) + 1);
+        const click = Math.min(CALIB_CLICKS, Math.floor((heard - run.start) / run.beat) + 1);
         byId('sgProgress').textContent = `Strum on the click: ${click} of ${CALIB_CLICKS}`;
       } else {
-        drawPlay(now);
+        drawPlay(now, heard);
       }
       if (now >= run.end + 0.6) {
         finish();
@@ -1701,8 +1719,8 @@
       run.raf = requestAnimationFrame(draw);
     }
 
-    function drawPlay(now) {
-      const slotNow = Math.floor((now - run.start) / run.eighth + 0.5); // nearest slot
+    function drawPlay(now, heard) {
+      const slotNow = Math.floor((heard - run.start) / run.eighth + 0.5); // nearest slot
       const bar = clamp(Math.floor(slotNow / SLOTS), 0, run.bars - 1);
       byId('sgProgress').textContent = `Bar ${bar + 1} of ${run.bars}`;
 
