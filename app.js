@@ -1641,6 +1641,9 @@
         ringCount: 0,                                // samples written so far
         ringEndTime: 0,                              // AudioContext time of the newest sample
         countInClicks: [],                           // {time, freq, delay (s, or null if not heard), done}
+        // Debug recording ("Show detection details" on): all mic audio of the session and
+        // details of every strum and of the screen timing, saved from the results screen.
+        capture: state.prefs.showDetail ? { chunks: [], samples: 0, startTime: null, onsets: [], screenLead: [] } : null,
       };
       run.start = run.t0 + COUNT_IN_BEATS * beat;
       run.end = run.t0 + run.totalBeats * beat;
@@ -1703,6 +1706,7 @@
       if (!run) return;
       const now = Engine.ctx.currentTime; // for judging: strums are timed on this clock
       const heard = heardTime();          // for the screen
+      if (run.capture && run.capture.screenLead.length < 3000) run.capture.screenLead.push(+(now - heard).toFixed(4));
       if (heard < run.start) {
         const left = Math.max(1, Math.ceil((run.start - heard) / run.beat));
         byId('sgProgress').textContent = `Get ready… ${left}`;
@@ -1777,11 +1781,13 @@
       const { data, endTime } = frame.samples;
       const sampleRate = Engine.ctx.sampleRate;
       remember(data, endTime);
+      captureAudio(data, endTime);
       if (run.kind === 'play') listenForClicks();
       run.detector.process(data).forEach(onset => {
         // Onset sample index -> AudioContext time: the detector has seen samplesFed samples,
         // the last of which is at endTime.
         const time = endTime - (run.detector.samplesFed - onset.sample) / sampleRate;
+        if (run.capture) run.capture.onsets.push({ time, db: onset.db, rise: onset.rise });
         if (run.kind === 'calib') {
           onCalibStrum(time);
           return;
@@ -1797,6 +1803,97 @@
       if (run.kind === 'play') renderMeter();
     }
     Engine.listeners.add(onFrame);
+
+    // ---- debug recording
+    const CAPTURE_MAX_SECONDS = 300;
+
+    function captureAudio(data, endTime) {
+      const capture = run.capture;
+      if (!capture || !data.length) return;
+      const sampleRate = Engine.ctx.sampleRate;
+      if (capture.samples + data.length > CAPTURE_MAX_SECONDS * sampleRate) return;
+      if (capture.startTime == null) capture.startTime = endTime - data.length / sampleRate;
+      capture.chunks.push(data);
+      capture.samples += data.length;
+    }
+
+    // One WAV file (16-bit mono) with the session details as JSON in an extra "fwdb" chunk,
+    // which audio players ignore. tools/strum_replay.js reads both.
+    function debugWav(finished) {
+      const capture = finished.capture;
+      const sampleRate = Engine.ctx.sampleRate;
+      const info = {
+        version: 1,
+        sampleRate,
+        captureStartTime: capture.startTime,       // AudioContext time of the first sample
+        kind: finished.kind,
+        pattern: finished.pattern,
+        bpm: finished.bpm,
+        bars: finished.bars,
+        t0: finished.t0,                           // first count-in click
+        start: finished.start,                     // first click after the count-in
+        totalBeats: finished.totalBeats,
+        beat: finished.beat,
+        eighth: finished.eighth,
+        latency: finished.latency,
+        latencyFrom: finished.latencyFrom,
+        countInClicks: finished.countInClicks.map(({ time, freq, delay }) => ({ time, freq, delay })),
+        calibOffsets: finished.calibOffsets,
+        onsets: capture.onsets,
+        slots: finished.slots.map(({ expect, result, offset }) => ({ expect, result, offset })),
+        screenLead: capture.screenLead,            // currentTime minus heard time, per screen update
+        outputLatency: Engine.ctx.outputLatency || null,
+        baseLatency: Engine.ctx.baseLatency || null,
+        sensitivity: micSensitivity(),
+      };
+      const json = new TextEncoder().encode(JSON.stringify(info));
+      const jsonPadded = json.length + (json.length & 1);
+      const dataBytes = capture.samples * 2;
+      const buffer = new ArrayBuffer(12 + 24 + 8 + jsonPadded + 8 + dataBytes);
+      const view = new DataView(buffer);
+      let pos = 0;
+      const text = str => {
+        for (const ch of str) view.setUint8(pos++, ch.charCodeAt(0));
+      };
+      const u32 = value => {
+        view.setUint32(pos, value, true);
+        pos += 4;
+      };
+      const u16 = value => {
+        view.setUint16(pos, value, true);
+        pos += 2;
+      };
+      text('RIFF'); u32(buffer.byteLength - 8); text('WAVE');
+      text('fmt '); u32(16); u16(1); u16(1); u32(sampleRate); u32(sampleRate * 2); u16(2); u16(16);
+      text('fwdb'); u32(json.length);
+      new Uint8Array(buffer, pos, json.length).set(json);
+      pos += jsonPadded;
+      text('data'); u32(dataBytes);
+      capture.chunks.forEach(chunk => {
+        for (let i = 0; i < chunk.length; i++) {
+          view.setInt16(pos, Math.round(clamp(chunk[i], -1, 1) * 32767), true);
+          pos += 2;
+        }
+      });
+      return new Blob([buffer], { type: 'audio/wav' });
+    }
+
+    function saveDebugRecording(finished) {
+      if (!finished || !finished.capture) return;
+      const now = new Date();
+      const pad = n => String(n).padStart(2, '0');
+      const name = `fretwise-strum-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-` +
+        `${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.wav`;
+      const url = URL.createObjectURL(debugWav(finished));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = name;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      toast(`Saved ${name}`);
+    }
 
     // ---- measuring the delay from the count-in clicks
     function remember(data, endTime) {
@@ -1907,9 +2004,14 @@
     };
 
     // ---- results
+    let lastFinished = null; // for the debug recording buttons on the result screens
     function finish() {
       const finished = run;
+      lastFinished = finished;
       stop(false);
+      const canSave = !!(finished.capture && finished.capture.samples);
+      byId('sgDebugSave').hidden = !canSave;
+      byId('sgCalibDebugSave').hidden = !canSave;
       if (finished.kind === 'calib') finishCalib(finished);
       else finishPlay(finished);
     }
@@ -2050,6 +2152,8 @@
     }
 
     byId('sgStart').addEventListener('click', () => begin('play'));
+    byId('sgDebugSave').addEventListener('click', () => saveDebugRecording(lastFinished));
+    byId('sgCalibDebugSave').addEventListener('click', () => saveDebugRecording(lastFinished));
     byId('sgCalib').addEventListener('click', () => begin('calib'));
     byId('sgCalibAgain').addEventListener('click', () => begin('calib'));
     byId('sgCalibGo').addEventListener('click', () => begin('play'));

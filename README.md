@@ -15,6 +15,7 @@ the phone's browser storage. There's no account and nothing is sent anywhere.
 | `tools/record_takes.py` | Guided recording of real guitar takes into `recordings/` (not in git) |
 | `tools/analyze.js` | Replays `recordings/*.wav` through the app's detection: `node tools/analyze.js` |
 | `tools/onsets.js` | Runs the strum-timing detector over `recordings/*.wav`: `node tools/onsets.js` |
+| `tools/strum_replay.js` | Replays a strumming debug recording (Settings → Show detection details, then "Save debug recording" after a session): `node tools/strum_replay.js file.wav` |
 
 ## Getting it on your phone
 

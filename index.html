@@ -197,6 +197,7 @@
       <p id="sgCalibLine"></p>
       <button class="btn primary wide" id="sgCalibGo" type="button">Start strumming</button>
       <button class="btn ghost wide" id="sgCalibAgain" type="button">Check again</button>
+      <button class="btn ghost wide" id="sgCalibDebugSave" type="button" hidden>Save debug recording</button>
     </div>
 
     <div id="sgDone" class="card done" hidden>
@@ -213,6 +214,7 @@
       </div>
       <button class="btn primary wide" id="sgAgain" type="button">Again</button>
       <button class="btn ghost wide" id="sgChange" type="button">Change pattern or tempo</button>
+      <button class="btn ghost wide" id="sgDebugSave" type="button" hidden>Save debug recording</button>
     </div>
   </section>
 
@@ -252,7 +254,7 @@
       <label class="slider"><span>Mic sensitivity (manual)</span><input type="range" id="sSens" min="1" max="10" value="5" disabled></label>
       <p class="fine">Raise it if strums aren't picked up. Lower it if the app reacts to talking or background noise.</p>
       <label class="toggle"><input type="checkbox" id="sDetail"> Show detection details</label>
-      <p class="fine">Shows what the app hears under the chord in Chord practice. Useful when a chord isn't recognized.</p>
+      <p class="fine">Shows what the app hears under the chord in Chord practice. Useful when a chord isn't recognized. In Strumming, it also records each session so you can save it as a debug recording from the results screen.</p>
       <button class="btn ghost small" id="sReset" type="button">Reset progress</button>
       <div id="sResetConfirm" class="confirm" hidden>
         <span>Delete all saved scores and streaks?</span>

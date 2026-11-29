@@ -1,5 +1,5 @@
 // Offline cache. Bump VERSION when app files change so phones pick up the update.
-const VERSION = 'fretwise-v14';
+const VERSION = 'fretwise-v15';
 const FILES = ['./', 'index.html', 'app.css', 'app.js', 'music.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
 
 // Install: cache all app files, then take over without waiting for old tabs to close.
