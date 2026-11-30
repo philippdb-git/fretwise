@@ -1,5 +1,5 @@
 // Offline cache. Bump VERSION when app files change so phones pick up the update.
-const VERSION = 'fretwise-v18';
+const VERSION = 'fretwise-v19';
 const FILES = ['./', 'index.html', 'app.css', 'app.js', 'music.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
 
 // Install: cache all app files, then take over without waiting for old tabs to close.
@@ -20,14 +20,25 @@ self.addEventListener('activate', e => {
   );
 });
 
-// Network first (so updates show up), cache as fallback when offline.
+// Network first (so updates show up), cache as fallback when offline. Only good answers
+// are cached, so an error page or a Wi-Fi login page never replaces the app. On a slow
+// connection the cached copy is used after a few seconds; the network answer still updates
+// the cache when it arrives.
+const NETWORK_TIMEOUT_MS = 3000;
+
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
-  e.respondWith(
-    fetch(e.request).then(res => {
+  const cached = () => caches.match(e.request, { ignoreSearch: true });
+  const network = fetch(e.request).then(res => {
+    if (res.ok && res.type === 'basic') {
       const copy = res.clone();
       caches.open(VERSION).then(cache => cache.put(e.request, copy));
-      return res;
-    }).catch(() => caches.match(e.request, { ignoreSearch: true }))
-  );
+    }
+    return res;
+  });
+  const offline = network.catch(() => cached());
+  const slow = new Promise(resolve => setTimeout(resolve, NETWORK_TIMEOUT_MS))
+    .then(cached)
+    .then(copy => copy || offline); // nothing cached yet: keep waiting for the network
+  e.respondWith(Promise.race([offline, slow]));
 });

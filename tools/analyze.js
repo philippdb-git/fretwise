@@ -4,6 +4,7 @@
 // File names: <Chord>_clean_N.wav (should pass), <Chord>_mute-open-<s>.wav and
 // <Chord>_unpressed-<s>.wav (should be rejected; s = string index, 0 = low E).
 const fs = require('fs'), path = require('path');
+const { readWav } = require('./wav.js');
 const Music = require('../music.js');
 
 const N = 16384;      // FFT size, same as the app's AnalyserNode
@@ -33,21 +34,6 @@ const RECORDINGS_DIR = path.join(__dirname, '..', 'recordings');
 
 // ---------------------------------------------------------------- WAV reading
 
-// Minimal RIFF parser for 16-bit PCM. Returns the first channel as floats in -1..1.
-function readWav(file) {
-  const bytes = fs.readFileSync(file);
-  let pos = 12, fmt = null, data = null;
-  while (pos < bytes.length - 8) {
-    const id = bytes.toString('ascii', pos, pos + 4), size = bytes.readUInt32LE(pos + 4);
-    if (id === 'fmt ') fmt = { channels: bytes.readUInt16LE(pos + 10), rate: bytes.readUInt32LE(pos + 12), bits: bytes.readUInt16LE(pos + 22) };
-    if (id === 'data') data = bytes.subarray(pos + 8, pos + 8 + Math.min(size, bytes.length - pos - 8));
-    pos += 8 + size + (size & 1); // chunks are padded to an even length
-  }
-  if (!fmt || !data || fmt.bits !== 16) throw new Error('need 16-bit PCM WAV: ' + file);
-  const n = Math.floor(data.length / 2 / fmt.channels), x = new Float32Array(n);
-  for (let i = 0; i < n; i++) x[i] = data.readInt16LE(i * 2 * fmt.channels) / 32768;
-  return { x, rate: fmt.rate };
-}
 
 // ---------------------------------------------------------------- spectrum
 
@@ -95,10 +81,6 @@ function spectrumDb(x, end) {
 
 // ---------------------------------------------------------------- analysis
 
-function median(values) {
-  const sorted = [...values].sort((p, q) => p - q);
-  return sorted[Math.floor(sorted.length / 2)];
-}
 
 // Runs one take through the same level tracker and strum judge as the app.
 // Returns null for files whose name doesn't start with a known chord.
@@ -141,7 +123,7 @@ function analyze(file) {
     }
     lastOnsetCount = levelInfo.onsetId;
 
-    const result = judge.feed(frame, chord, true);
+    const result = judge.feed(frame, chord);
     if (result) {
       last = result;
       if (result.clean) clean = true;
@@ -150,7 +132,7 @@ function analyze(file) {
 
   const strReport = Object.entries(strings).map(([s, samples]) => {
     const where = chord.frets[s] === 0 ? '(o)' : '(' + chord.frets[s] + ')';
-    return `${Music.STRING_LABELS[s]}${where} ${median(samples).toFixed(0)}/${Math.max(...samples).toFixed(0)}`;
+    return `${Music.STRING_LABELS[s]}${where} ${Music.upperMedian(samples).toFixed(0)}/${Math.max(...samples).toFixed(0)}`;
   }).join('  ');
 
   let notes = 'never loud/settled', open = '';

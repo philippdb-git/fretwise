@@ -7,26 +7,12 @@
 const fs = require('fs');
 const path = require('path');
 const Music = require('../music.js');
+const { readWav } = require('./wav.js');
 
 // Ignore time after an onset as the app does at 60 BPM (0.6 of an eighth note).
 const REFRACTORY = +(process.env.FRETWISE_REFRACTORY || 0.3);
 const RECORDINGS_DIR = path.join(__dirname, '..', 'recordings');
 
-// Minimal RIFF parser for 16-bit PCM. Returns the first channel as floats in -1..1.
-function readWav(file) {
-  const bytes = fs.readFileSync(file);
-  let pos = 12, fmt = null, data = null;
-  while (pos < bytes.length - 8) {
-    const id = bytes.toString('ascii', pos, pos + 4), size = bytes.readUInt32LE(pos + 4);
-    if (id === 'fmt ') fmt = { channels: bytes.readUInt16LE(pos + 10), rate: bytes.readUInt32LE(pos + 12), bits: bytes.readUInt16LE(pos + 22) };
-    if (id === 'data') data = bytes.subarray(pos + 8, pos + 8 + Math.min(size, bytes.length - pos - 8));
-    pos += 8 + size + (size & 1);
-  }
-  if (!fmt || !data || fmt.bits !== 16) throw new Error('need 16-bit PCM WAV: ' + file);
-  const n = Math.floor(data.length / 2 / fmt.channels), x = new Float32Array(n);
-  for (let i = 0; i < n; i++) x[i] = data.readInt16LE(i * 2 * fmt.channels) / 32768;
-  return { x, rate: fmt.rate };
-}
 
 function onsetsOf(x, rate) {
   const detector = Music.createOnsetDetector(rate, { refractory: REFRACTORY });

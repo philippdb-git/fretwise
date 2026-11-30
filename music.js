@@ -14,6 +14,32 @@
   'use strict';
 
   // ======================================================================
+  // Small helpers (also used by app.js and the tools)
+  // ======================================================================
+
+  // The middle value; for an even count the mean of the two middle values.
+  function median(values) {
+    const sorted = [...values].sort((a, b) => a - b);
+    const mid = sorted.length >> 1;
+    return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  }
+
+  // The upper of the two middle values for an even count (no averaging). The strum judge's
+  // per-string check was tuned with this one, so it keeps it.
+  function upperMedian(values) {
+    const sorted = [...values].sort((a, b) => a - b);
+    return sorted[Math.floor(sorted.length / 2)];
+  }
+
+  // "A", "A and B", "A, B and C".
+  function joinWithAnd(items) {
+    if (items.length < 2) return items.join('');
+    return items.slice(0, -1).join(', ') + ' and ' + items[items.length - 1];
+  }
+
+  const STROKE_NAMES = { D: 'down-strum', U: 'up-strum' };
+
+  // ======================================================================
   // 1. Notes, strings and chord shapes
   // ======================================================================
 
@@ -300,7 +326,7 @@
         const lowerLevel = bandPeakDb(db, sampleRate, fftSize, midiToFreq(lowerMidi));
         if (level < lowerLevel - COVERED_MAX_DROP_DB) ok = false;
       }
-      results.push({ string, label: STRING_LABELS[string], ok, covered: coveredBy.length > 0, prominence });
+      results.push({ string, label: STRING_LABELS[string], ok });
     });
     return results;
   }
@@ -312,7 +338,6 @@
   const MIN_CHORD_SCORE = 0.78;    // cosine similarity the target chord needs
   const BEST_SCORE_MARGIN = 0.04;  // the target may trail the best-matching chord by this much
   const MISSING_NOTE_LEVEL = 0.18; // a shape note below this (chroma, 0..1) counts as missing
-  const EXTRA_NOTE_LEVEL = 0.55;   // a non-chord note above this is reported as extra
 
   // Lenient check: is the target chord the best (or near-best) explanation?
   // With `spectrum` ({db, sampleRate, fftSize}) every open string is also required.
@@ -332,11 +357,6 @@
       .filter(tone => chroma[tone] < MISSING_NOTE_LEVEL)
       .map(tone => NOTE_NAMES[tone]);
 
-    const extra = [];
-    for (let k = 0; k < 12; k++) {
-      if (!tones.includes(k) && chroma[k] > EXTRA_NOTE_LEVEL) extra.push(NOTE_NAMES[k]);
-    }
-
     let openMissing = [];
     if (spectrum) {
       openMissing = openStringCheck(spectrum, chord)
@@ -348,7 +368,7 @@
       && score >= best.score - BEST_SCORE_MARGIN
       && missing.length === 0
       && openMissing.length === 0;
-    return { ok, score, heard: best.name, heardScore: best.score, missing, extra, openMissing };
+    return { ok, score, heard: best.name, missing, openMissing };
   }
 
   // ======================================================================
@@ -415,7 +435,6 @@
 
     return {
       get noise() { return noise; },
-      gate,
       update(rms, now, sens) {
         const gateLevel = gate(sens);
         const loud = rms > gateLevel;
@@ -475,15 +494,10 @@
     return results;
   }
 
-  function median(values) {
-    const sorted = [...values].sort((x, y) => x - y);
-    return sorted[Math.floor(sorted.length / 2)];
-  }
-
   // Judges one strum against a chord.
   // - Notes: the chord's notes must match for a short, mostly continuous time (a single
   //   bad moment takes time off instead of starting over).
-  // - Strings (when checkStrings is on): every string of the shape, open or fretted, must
+  // - Strings: every string of the shape, open or fretted, must
   //   ring at its exact pitch, judged by the median over the body of the strum (frames at
   //   least 30% as loud as the strum's peak), so one loud moment or one dip doesn't decide.
   // frame: {loud, chroma, spectrum, rms, dt, sinceOnset, onsetId}
@@ -508,7 +522,7 @@
     function summarizeStrings(chord) {
       return Object.entries(prominences).map(([stringKey, samples]) => {
         const string = +stringKey;
-        const med = median(samples);
+        const med = upperMedian(samples);
         return {
           string,
           fret: chord.frets[string],
@@ -522,7 +536,7 @@
 
     return {
       reset,
-      feed(frame, chord, checkStrings = true) {
+      feed(frame, chord) {
         if (frame.onsetId !== lastOnset) {
           lastOnset = frame.onsetId;
           reset();
@@ -545,8 +559,8 @@
 
         const strings = summarizeStrings(chord);
         const enough = strings.length > 0 && strings.every(s => s.frames >= MIN_BODY_FRAMES);
-        const dead = checkStrings && enough ? strings.filter(s => !s.ok) : [];
-        const stringsOk = !checkStrings || (enough && dead.length === 0);
+        const dead = enough ? strings.filter(s => !s.ok) : [];
+        const stringsOk = enough && dead.length === 0;
         return { r: match, notesOk, strings, dead, enough, clean: notesOk && stringsOk, bodyMs };
       },
     };
@@ -578,6 +592,7 @@
   // Zero: the room noise is learned during the silent count-in and kept for the session.
   // During non-stop strumming the quietest level is the ringing chord, not the room; a floor
   // allowed to rise climbed up to the ringing within seconds and then hid real strums.
+  // Kept as a setting so tools/strum_replay.js can try other values (FRETWISE_FLOOR_RISE).
   const ONSET_FLOOR_RISE_PER_S = 0;
   // After a strum, further jumps are ignored for this long. A slow strum across six strings
   // gets louder string by string for up to ~200 ms; the app sets this from the tempo
@@ -656,7 +671,9 @@
     let rawSum = 0;
     let lastSilentHop = -Infinity;
 
-    const back = k => (hopsDone - 1 - k + ONSET_HISTORY * 4) % ONSET_HISTORY; // index k hops back
+    // Ring-buffer index of the hop k hops back (k < ONSET_HISTORY; only used once hopsDone
+    // >= ONSET_HISTORY, so the sum never goes negative).
+    const back = k => (hopsDone - 1 - k + ONSET_HISTORY) % ONSET_HISTORY;
 
     function meanDb(band, fromBack, toBack) {
       let e = 0;
@@ -770,8 +787,8 @@
       if (power[w] > power[peakIndex]) peakIndex = w;
     }
     const peak = power[peakIndex];
-    const median = Float64Array.from(power).sort()[windows >> 1];
-    if (!(peak > median * TONE_OVER_NOISE) || peak < 1e-10) return null;
+    const medianPower = upperMedian(power);
+    if (!(peak > medianPower * TONE_OVER_NOISE) || peak < 1e-10) return null;
     // Tonal check over a longer stretch (about 21 ms from the peak), where random noise
     // averages out: the click's pitch against the mean of six nearby pitches.
     const checkStart = Math.min(peakIndex * TONE_HOP, samples.length - TONE_CHECK_WIN);
@@ -804,6 +821,69 @@
     return offset < 0 ? 'early' : 'late';
   }
 
+  // Longest sound delay (speaker + mic, seconds) that is believed; longer ones are treated as
+  // a failed measurement.
+  const MAX_SOUND_DELAY = 0.6;
+  // Seconds after a slot (plus the delay) before a strum that wasn't heard counts as missed.
+  const STRUM_MISS_GRACE = 0.3;
+
+  // Time after an onset in which the detector reports no new one: 0.6 of an eighth note,
+  // so a slow strum isn't counted twice but the next eighth note is never swallowed.
+  function strumRefractory(eighth) {
+    return Math.min(0.3, Math.max(0.09, eighth * 0.6));
+  }
+
+  // Matches the strums heard to the pattern's slots and judges them. Used by the strumming
+  // tab and by tools/strum_replay.js, so both judge the same way.
+  //   onsets:  times of the strums heard (AudioContext seconds), in order
+  //   expects: one character per slot of the whole session ('D', 'U' or '-')
+  //   start:   time of slot 0; eighth: slot length; latency: sound delay taken off every strum
+  //   now:     current time, for marking strums not heard (Infinity at the end of a session)
+  // A strum belongs to the nearest slot. A strum on an empty slot is extra. When two strums
+  // land on one slot, the one closer to the beat counts and the other is extra (lenient: an
+  // early graze of the strings doesn't spoil the strum that was on time).
+  // Returns { slots: [{expect, result, offset}], judged: [{result, offset}] for each strum
+  // inside the session (in order; offset null for extras), extras, misses }.
+  function judgeStrums({ onsets, expects, start, eighth, latency, now = Infinity }) {
+    const slots = expects.map(expect => ({ expect, result: null, offset: 0, strum: -1 }));
+    const judged = onsets.map(() => null);
+    let extras = 0;
+    onsets.forEach((time, k) => {
+      const position = (time - latency - start) / eighth;
+      const index = Math.round(position);
+      if (index < 0 || index >= slots.length) return; // count-in or after the end
+      const slot = slots[index];
+      const offset = (position - index) * eighth;
+      if (slot.expect === '-') {
+        slot.result = 'extra';
+        judged[k] = { result: 'extra', offset: null };
+        extras++;
+        return;
+      }
+      if (slot.strum >= 0) {
+        extras++;
+        if (Math.abs(offset) >= Math.abs(slot.offset)) {
+          judged[k] = { result: 'extra', offset: null };
+          return;
+        }
+        judged[slot.strum] = { result: 'extra', offset: null };
+      }
+      slot.strum = k;
+      slot.offset = offset;
+      slot.result = classifyOffset(offset, eighth);
+      judged[k] = { result: slot.result, offset };
+    });
+    let misses = 0;
+    slots.forEach((slot, i) => {
+      if (slot.expect === '-' || slot.result) return;
+      if (now > start + (i + 0.5) * eighth + latency + STRUM_MISS_GRACE) {
+        slot.result = 'miss';
+        misses++;
+      }
+    });
+    return { slots, judged: judged.filter(Boolean), extras, misses };
+  }
+
   // ======================================================================
   // 8. Strumming coach: findings and tips from one session
   // ======================================================================
@@ -820,24 +900,14 @@
   const COACH_FLAG = 0.04;         // offsets beyond 40 ms are worth mentioning
   const COACH_MIN_HEARD = 3;       // strums needed at a position before judging it
   const COACH_MAX_FINDINGS = 3;
-  const STROKE_WORD = { D: 'down-strum', U: 'up-strum' };
 
   const coachMs = seconds => Math.round(Math.abs(seconds) * 1000);
   const mean = values => values.reduce((sum, v) => sum + v, 0) / values.length;
-  const medianOf = values => {
-    const sorted = values.slice().sort((a, b) => a - b);
-    const mid = sorted.length >> 1;
-    return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-  };
   const earlyLate = offset => (offset < 0 ? 'early' : 'late');
 
   // "2" for a beat, "the & after 2" for the eighth note between beats.
   function slotPlace(i) {
     return i % 2 === 0 ? `"${COUNT_LABELS[i]}"` : `the "&" after ${COUNT_LABELS[i - 1]}`;
-  }
-  function joinAnd(items) {
-    if (items.length < 2) return items.join('');
-    return items.slice(0, -1).join(', ') + ' and ' + items[items.length - 1];
   }
 
   function strumCoach({ pattern, eighth, slots }) {
@@ -857,7 +927,7 @@
         onTime: heard.filter(slot => slot.result === 'ontime').length,
         missed: atPosition.filter(slot => slot.result === 'miss').length,
         hits: stroke === '-' ? atPosition.filter(slot => slot.result === 'extra').length : 0,
-        offset: heard.length >= COACH_MIN_HEARD ? medianOf(heard.map(slot => slot.offset)) : null,
+        offset: heard.length >= COACH_MIN_HEARD ? median(heard.map(slot => slot.offset)) : null,
       };
     });
     const judged = positions.filter(p => p.stroke !== '-' && p.offset != null);
@@ -900,11 +970,11 @@
       if (allOff && sameDirection) {
         text = `Overall you ${typical < 0 ? 'rush' : 'drag'}: your strums come about ${coachMs(typical)} ms ${earlyLate(typical)}.`;
       } else if (allOfOneStroke && sameDirection && judged.length > flagged.length) {
-        text = `Your ${STROKE_WORD[flagged[0].stroke]}s come about ${coachMs(typical)} ms ${earlyLate(typical)}; ` +
-          `the ${STROKE_WORD[flagged[0].stroke === 'D' ? 'U' : 'D']}s are on time.`;
+        text = `Your ${STROKE_NAMES[flagged[0].stroke]}s come about ${coachMs(typical)} ms ${earlyLate(typical)}; ` +
+          `the ${STROKE_NAMES[flagged[0].stroke === 'D' ? 'U' : 'D']}s are on time.`;
       } else {
         const places = flagged.map(p => `${slotPlace(p.i)} (${coachMs(p.offset)} ms ${earlyLate(p.offset)})`);
-        text = `Off the beat: ${joinAnd(places)}.` + (allOff ? '' : ' The rest is on time.');
+        text = `Off the beat: ${joinWithAnd(places)}.` + (allOff ? '' : ' The rest is on time.');
       }
       const rushing = typical < 0;
       candidates.push({
@@ -936,7 +1006,7 @@
         .map(slot => slot.offset);
       const early = halfOf(0, Math.floor(bars / 2)), late = halfOf(Math.ceil(bars / 2), bars);
       if (early.length >= 4 && late.length >= 4) {
-        const drift = medianOf(late) - medianOf(early);
+        const drift = median(late) - median(early);
         if (Math.abs(drift) >= 0.05) {
           candidates.push({
             weight: Math.abs(drift) * late.length * 0.8,
@@ -967,7 +1037,7 @@
       if (missed >= 3 && missed >= total * 0.15) {
         candidates.push({
           weight: missed * 0.2,
-          text: `${missed} of ${total} ${STROKE_WORD[stroke]}s weren't heard.`,
+          text: `${missed} of ${total} ${STROKE_NAMES[stroke]}s weren't heard.`,
           tip: stroke === 'U'
             ? 'Brush at least two or three of the thin strings on the way up.'
             : 'Strum a little firmer, so each strum stands out from the ringing chord.',
@@ -982,7 +1052,7 @@
       if (heardResults.includes(slot.result) && p.offset != null) scatter.push(Math.abs(slot.offset - p.offset));
     });
     if (scatter.length >= 8) {
-      const spread = medianOf(scatter);
+      const spread = median(scatter);
       if (spread >= 0.05) {
         candidates.push({
           weight: spread * scatter.length * 0.5,
@@ -1002,6 +1072,8 @@
   // ======================================================================
 
   const api = {
+    median, upperMedian, joinWithAnd, STROKE_NAMES,
+    MAX_SOUND_DELAY, STRUM_MISS_GRACE, strumRefractory, judgeStrums,
     createOnsetDetector, findToneStart, SLOTS_PER_BAR, COUNT_LABELS, onTimeWindow, classifyOffset, strumCoach,
     createLevelTracker, createStrumJudge, SETTLE_MS, STRING_RING_DB, bandPeakDb, localFloorDb, stringProminences,
     NOTE_NAMES, STRINGS, CHORDS, CHORD_BY_KEY, LIBRARY, INTERVALS,

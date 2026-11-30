@@ -14,32 +14,18 @@
 // FRETWISE_LATENCY_MS=<ms> re-judges with another sound delay. FRETWISE_TABLE=replay fills the
 // slot table from the replay's detection instead of the app's. FRETWISE_RISE_DB,
 // FRETWISE_OVER_FLOOR_DB and FRETWISE_FLOOR_RISE (dB/s) try other detector settings.
-const fs = require('fs');
 const path = require('path');
 const Music = require('../music.js');
+const { readWav } = require('./wav.js');
 
 function readDebugWav(file) {
-  const bytes = fs.readFileSync(file);
-  let pos = 12, fmt = null, data = null, info = null;
-  while (pos < bytes.length - 8) {
-    const id = bytes.toString('ascii', pos, pos + 4), size = bytes.readUInt32LE(pos + 4);
-    if (id === 'fmt ') fmt = { rate: bytes.readUInt32LE(pos + 12), bits: bytes.readUInt16LE(pos + 22) };
-    if (id === 'fwdb') info = JSON.parse(bytes.toString('utf8', pos + 8, pos + 8 + size));
-    if (id === 'data') data = bytes.subarray(pos + 8, pos + 8 + Math.min(size, bytes.length - pos - 8));
-    pos += 8 + size + (size & 1);
-  }
-  if (!fmt || !data || !info) throw new Error('not a Fretwise debug recording: ' + file);
-  const x = new Float32Array(data.length / 2);
-  for (let i = 0; i < x.length; i++) x[i] = data.readInt16LE(i * 2) / 32768;
-  return { x, rate: fmt.rate, info };
+  const { x, rate, chunks } = readWav(file);
+  if (!chunks.fwdb) throw new Error('not a Fretwise debug recording: ' + file);
+  return { x, rate, info: JSON.parse(chunks.fwdb.toString('utf8')) };
 }
 
 const ms = seconds => (seconds == null ? '   –' : String(Math.round(seconds * 1000)).padStart(4));
-const median = values => {
-  if (!values.length) return null;
-  const sorted = values.slice().sort((a, b) => a - b);
-  return sorted[sorted.length >> 1];
-};
+const median = values => (values.length ? Music.median(values) : null);
 
 function replay(file) {
   const { x, rate, info } = readDebugWav(file);
@@ -55,7 +41,7 @@ function replay(file) {
     ` · outputLatency ${ms(info.outputLatency)} · baseLatency ${ms(info.baseLatency)}`);
 
   // Count-in clicks, measured again from the audio.
-  const listen = Math.min(0.6, info.beat - 0.03);
+  const listen = Math.min(Music.MAX_SOUND_DELAY, info.beat - 0.03);
   const clicks = info.countInClicks.map(click => {
     const from = sampleOf(click.time - 0.02);
     const to = sampleOf(click.time + listen);
@@ -78,7 +64,7 @@ function replay(file) {
   if (process.env.FRETWISE_RISE_DB) tuning.riseDb = +process.env.FRETWISE_RISE_DB;
   if (process.env.FRETWISE_OVER_FLOOR_DB) tuning.overFloorDb = +process.env.FRETWISE_OVER_FLOOR_DB;
   if (process.env.FRETWISE_FLOOR_RISE) tuning.floorRisePerSecond = +process.env.FRETWISE_FLOOR_RISE;
-  const detector = Music.createOnsetDetector(rate, { refractory: Math.min(0.3, Math.max(0.09, info.eighth * 0.6)), ...tuning });
+  const detector = Music.createOnsetDetector(rate, { refractory: Music.strumRefractory(info.eighth), ...tuning });
   const heard = [];
   for (let pos = 0; pos < x.length; pos += 1920) {
     detector.process(x.subarray(pos, pos + 1920)).forEach(o => heard.push({ time: timeOf(o.sample), db: o.db, rise: o.rise }));
@@ -111,45 +97,19 @@ function replay(file) {
       `  ${near ? ms(near.offset).padStart(6) : '      '}  ${near ? near.db.toFixed(0).padStart(3) : '   '}` +
       `  ${near ? near.rise.toFixed(1).padStart(5) : '     '}  ${slot.result || ''}`);
   });
-  // The replay's own strums (with any FRETWISE_* settings), judged the same way.
-  const taken = new Set();
-  let replayFound = 0, replayExtra = 0;
-  const extras = [];
-  heard.forEach(h => {
-    const index = Math.round((h.time - latency - info.start) / info.eighth);
-    if (index < 0 || index >= info.slots.length) return;
-    if (info.slots[index].expect === '-' || taken.has(index)) {
-      replayExtra++;
-      const offset = h.time - latency - (info.start + index * info.eighth);
-      extras.push(`${(h.time - info.captureStartTime).toFixed(3)}s (slot ${index}, ${ms(offset).trim()} ms, ${h.db.toFixed(0)} dB, +${h.rise.toFixed(1)})`);
-    }
-    else {
-      taken.add(index);
-      replayFound++;
-    }
+  // The replay's own strums (with any FRETWISE_* settings), judged exactly like the app does.
+  const replay = Music.judgeStrums({
+    onsets: heard.map(h => h.time),
+    expects: info.slots.map(slot => slot.expect),
+    start: info.start,
+    eighth: info.eighth,
+    latency,
   });
   const expectedStrums = info.slots.filter(slot => slot.expect !== '-').length;
-  console.log(`\nreplay detector: ${replayFound}/${expectedStrums} strums found, ${replayExtra} extra ` +
-    `(app: ${info.slots.filter(s => s.result && s.expect !== '-' && s.result !== 'miss').length}/${expectedStrums})`);
-  if (extras.length) console.log('  extra: ' + extras.join(', '));
-  // Coach findings, from the replay's own detection judged like the app does it.
-  const judgedSlots = info.slots.map(slot => ({ expect: slot.expect, result: null, offset: 0 }));
-  heard.forEach(h => {
-    const position = (h.time - latency - info.start) / info.eighth;
-    const index = Math.round(position);
-    if (index < 0 || index >= judgedSlots.length) return;
-    const slot = judgedSlots[index];
-    if (slot.expect === '-' || slot.result) {
-      if (slot.expect === '-') slot.result = 'extra';
-      return;
-    }
-    slot.offset = (position - index) * info.eighth;
-    slot.result = Music.classifyOffset(slot.offset, info.eighth);
-  });
-  judgedSlots.forEach(slot => {
-    if (slot.expect !== '-' && !slot.result) slot.result = 'miss';
-  });
-  const coach = Music.strumCoach({ pattern: info.pattern, eighth: info.eighth, slots: judgedSlots });
+  const replayFound = replay.slots.filter(slot => slot.expect !== '-' && slot.result !== 'miss').length;
+  const appFound = info.slots.filter(slot => slot.expect !== '-' && slot.result && slot.result !== 'miss').length;
+  console.log(`\nreplay detector: ${replayFound}/${expectedStrums} strums found, ${replay.extras} extra (app: ${appFound}/${expectedStrums})`);
+  const coach = Music.strumCoach({ pattern: info.pattern, eighth: info.eighth, slots: replay.slots });
   console.log('\ncoach, per slot: ' + coach.positions
     .filter(p => p.stroke !== '-' || p.hits)
     .map(p => `${Music.COUNT_LABELS[p.i]}${p.stroke}: ${p.offset == null ? '–' : ms(p.offset).trim() + 'ms'} ${p.onTime}/${p.total}` +
