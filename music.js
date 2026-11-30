@@ -584,6 +584,14 @@
   const ONSET_SHORT_HOPS = 4;     // "now": the last 4 hops (about 11 ms)
   const ONSET_BEFORE_FROM = 8;    // "before": hops 8..20 back (about 20–55 ms ago)
   const ONSET_BEFORE_TO = 20;
+  // "earlier": hops 21..40 back (about 55–110 ms ago). Phones turn the mic down for about
+  // 30 ms when they play the click (echo cancellation). When the level comes back it looks
+  // like a jump against "before", although nothing was played. Onsets that don't also jump
+  // above the "earlier" level are marked `weak`. Many real strums are weak too (the chord
+  // still rings from the last strum), so this alone means little: judgeStrums only uses it
+  // for an empty beat right where its click is heard (see CLICK_DIP_FROM).
+  const ONSET_EARLIER_FROM = 21;
+  const ONSET_EARLIER_TO = 40;
   const ONSET_RISE_DB = 5.5;      // energy jump that counts as a new strum (tuned on real phone
                                   // recordings: all strums found, smaller jumps were mostly noise)
   const ONSET_MIN_DB = -62;       // ignore jumps quieter than this (band energy, dBFS)
@@ -624,7 +632,7 @@
   // thin strings stand out even while the bass strings of the last down-strum still ring).
   const ONSET_BANDS = [[120, 350], [350, 700], [700, 1200]];
   const ONSET_TOP_HZ = 1200; // everything above is cut steeply (36 dB per octave) before the bands
-  const ONSET_HISTORY = ONSET_BEFORE_TO + 1;
+  const ONSET_HISTORY = ONSET_EARLIER_TO + 1;
 
   function createOnsetBand(low, high, sampleRate) {
     const filters = [
@@ -648,7 +656,8 @@
   }
 
   // Feed it consecutive blocks of samples; it returns the strums that started in them.
-  // Each onset: { sample (index since the first sample fed), time (seconds), db, rise }.
+  // Each onset: { sample (index since the first sample fed), time (seconds), db, rise, band,
+  // bandsRising, weak (see ONSET_EARLIER_FROM) }.
   // options.refractory: seconds after an onset in which no new one is reported.
   // options.riseDb, overFloorDb, floorRisePerSecond: override the constants above (for tuning
   // with tools/strum_replay.js).
@@ -692,7 +701,8 @@
       const rise = nowDb - beforeDb;
       const floorDb = band.floorDb == null ? -120 : band.floorDb;
       if (rise < riseDb || nowDb < ONSET_MIN_DB || nowDb < floorDb + overFloorDb) return null;
-      return { band, rise, nowDb, beforeDb };
+      const weak = nowDb - meanDb(band, ONSET_EARLIER_FROM, ONSET_EARLIER_TO) < riseDb;
+      return { band, rise, nowDb, beforeDb, weak };
     }
 
     function endHop(onsets) {
@@ -727,7 +737,15 @@
       }
       const onsetSample = hopEndSample - (startBack + 1) * ONSET_HOP;
       lastOnsetSample = hopEndSample;
-      onsets.push({ sample: onsetSample, time: onsetSample / sampleRate, db: best.nowDb, rise: best.rise });
+      onsets.push({
+        sample: onsetSample,
+        time: onsetSample / sampleRate,
+        db: best.nowDb,
+        rise: best.rise,
+        band: bands.indexOf(best.band),            // which band jumped most (0 = lowest), for tuning
+        bandsRising: rises.length,                 // how many bands jumped
+        weak: rises.every(r => r.weak),            // no band jumped above the level 55–110 ms ago
+      });
     }
 
     return {
@@ -836,6 +854,7 @@
   // Matches the strums heard to the pattern's slots and judges them. Used by the strumming
   // tab and by tools/strum_replay.js, so both judge the same way.
   //   onsets:  times of the strums heard (AudioContext seconds), in order
+  //   weak:    optional, per onset: marked weak by the detector (see CLICK_DIP_FROM)
   //   expects: one character per slot of the whole session ('D', 'U' or '-')
   //   start:   time of slot 0; eighth: slot length; latency: sound delay taken off every strum
   //   now:     current time, for marking strums not heard (Infinity at the end of a session)
@@ -844,7 +863,14 @@
   // early graze of the strings doesn't spoil the strum that was on time).
   // Returns { slots: [{expect, result, offset}], judged: [{result, offset}] for each strum
   // inside the session (in order; offset null for extras), extras, misses }.
-  function judgeStrums({ onsets, expects, start, eighth, latency, now = Infinity }) {
+  // A weak onset on an empty beat (the click still plays there) this close after its click is
+  // heard is most likely the mic coming back after the phone turned it down for the click
+  // (see ONSET_EARLIER_FROM), so it is ignored instead of judged as touching the strings. On
+  // real D-DU-UDU recordings these landed 11–19 ms after the click on the empty beat 3.
+  const CLICK_DIP_FROM = -0.01;
+  const CLICK_DIP_TO = 0.04;
+
+  function judgeStrums({ onsets, weak = [], expects, start, eighth, latency, now = Infinity }) {
     const slots = expects.map(expect => ({ expect, result: null, offset: 0, strum: -1 }));
     const judged = onsets.map(() => null);
     let extras = 0;
@@ -855,6 +881,7 @@
       const slot = slots[index];
       const offset = (position - index) * eighth;
       if (slot.expect === '-') {
+        if (weak[k] && index % 2 === 0 && offset > CLICK_DIP_FROM && offset < CLICK_DIP_TO) return;
         slot.result = 'extra';
         judged[k] = { result: 'extra', offset: null };
         extras++;

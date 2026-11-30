@@ -251,5 +251,25 @@ function clickInto(out, at, freq, amp) {
   }
 }
 
+// Judging: a weak onset right after the click on an empty beat is the mic coming back after
+// the phone turned it down for the click, not a strum. Elsewhere it still counts.
+{
+  console.log('\nempty-beat judging (D-DU-UDU, eighth 0.25 s, slot 4 = empty beat 3)');
+  const expects = 'D-DU-UDU'.split('');
+  const judge = (time, weak) => Music.judgeStrums({ onsets: [time], weak: [weak], expects, start: 0, eighth: 0.25, latency: 0 });
+  const cases = [
+    ['weak, 15 ms after the click on beat 3', 1.015, true, 0],
+    ['strong, 15 ms after the click on beat 3', 1.015, false, 1],
+    ['weak, 70 ms after the click on beat 3', 1.07, true, 1],
+    ['weak, on the empty "&" after 1', 0.265, true, 1],
+  ];
+  for (const [name, time, weak, expectExtras] of cases) {
+    const extras = judge(time, weak).extras;
+    const ok = extras === expectExtras;
+    if (!ok) fail++;
+    console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}: ${extras} extra`);
+  }
+}
+
 console.log(`\n${fail ? fail + ' failures' : 'all passed'}; wrong-chord accepts: ${wrongAccepts}`);
 process.exit(fail ? 1 : 0);

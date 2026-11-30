@@ -1712,6 +1712,7 @@
         expects: [],                                 // play: 'D', 'U' or '-' per eighth note
         slots: [],                                   // play: {expect, result, offset} per eighth note
         onsets: [],                                  // play: AudioContext times of all strums heard
+        weak: [],                                    // play: per onset, marked weak by the detector
         judged: [],                                  // play: {result, offset} per strum, after judging
         extras: 0,
         missCount: 0,
@@ -1849,15 +1850,17 @@
         // Onset sample index -> AudioContext time: the detector has seen samplesFed samples,
         // the last of which is at endTime.
         const time = endTime - (run.detector.samplesFed - onset.sample) / sampleRate;
-        if (run.capture) run.capture.onsets.push({ time, db: onset.db, rise: onset.rise });
+        if (run.capture) run.capture.onsets.push({ time, db: onset.db, rise: onset.rise, weak: onset.weak });
         if (run.kind === 'calib') {
           onCalibStrum(time);
           return;
         }
         run.onsets.push(time);
+        run.weak.push(onset.weak);
+        const judgedBefore = run.judged.length;
         judgeAll(Engine.ctx.currentTime);
         const last = run.judged[run.judged.length - 1];
-        if (last) {
+        if (last && run.judged.length > judgedBefore) { // nothing new when a weak onset was ignored
           showJudgement(last.result, last.offset);
           markDay();
         }
@@ -2014,7 +2017,7 @@
     // after the first strums. now = Infinity at the end: every strum not heard is missed.
     function judgeAll(now) {
       const outcome = Music.judgeStrums({
-        onsets: run.onsets, expects: run.expects, start: run.start, eighth: run.eighth, latency: run.latency, now,
+        onsets: run.onsets, weak: run.weak, expects: run.expects, start: run.start, eighth: run.eighth, latency: run.latency, now,
       });
       run.slots = outcome.slots;
       run.judged = outcome.judged;

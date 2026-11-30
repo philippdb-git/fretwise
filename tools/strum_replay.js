@@ -67,7 +67,7 @@ function replay(file) {
   const detector = Music.createOnsetDetector(rate, { refractory: Music.strumRefractory(info.eighth), ...tuning });
   const heard = [];
   for (let pos = 0; pos < x.length; pos += 1920) {
-    detector.process(x.subarray(pos, pos + 1920)).forEach(o => heard.push({ time: timeOf(o.sample), db: o.db, rise: o.rise }));
+    detector.process(x.subarray(pos, pos + 1920)).forEach(o => heard.push({ time: timeOf(o.sample), db: o.db, rise: o.rise, weak: o.weak }));
   }
   const appOnsets = info.onsets || [];
   const matched = heard.filter(h => appOnsets.some(a => Math.abs(a.time - h.time) < 0.01)).length;
@@ -95,11 +95,12 @@ function replay(file) {
       `${String(i).padStart(4)}  ${count.padStart(5)}  ${slot.expect.padStart(6)}  ${(target + latency - info.captureStartTime).toFixed(3).padStart(8)}s` +
       `  ${near ? (near.time - info.captureStartTime).toFixed(3).padStart(13) + 's' : '            –'}` +
       `  ${near ? ms(near.offset).padStart(6) : '      '}  ${near ? near.db.toFixed(0).padStart(3) : '   '}` +
-      `  ${near ? near.rise.toFixed(1).padStart(5) : '     '}  ${slot.result || ''}`);
+      `  ${near ? near.rise.toFixed(1).padStart(5) : '     '}  ${slot.result || ''}${near && near.weak ? '  (weak)' : ''}`);
   });
   // The replay's own strums (with any FRETWISE_* settings), judged exactly like the app does.
   const replay = Music.judgeStrums({
     onsets: heard.map(h => h.time),
+    weak: heard.map(h => h.weak),
     expects: info.slots.map(slot => slot.expect),
     start: info.start,
     eighth: info.eighth,
