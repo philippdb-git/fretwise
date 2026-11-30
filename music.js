@@ -9,6 +9,7 @@
 //   5. Chord matching
 //   6. Live analysis: level tracking and strum judging (shared with the offline tests)
 //   7. Strum onsets and timing (strumming practice)
+//   8. Strumming coach: findings and tips from one session
 (function (root) {
   'use strict';
 
@@ -804,11 +805,204 @@
   }
 
   // ======================================================================
+  // 8. Strumming coach: findings and tips from one session
+  // ======================================================================
+  //
+  // Looks at where in the bar strums land early or late, compares up- and down-strum slots,
+  // and spots speeding up, drifting, hitting the strings on empty slots, strums not heard and
+  // uneven timing. Each rule that applies gives a finding with one tip; the most important
+  // ones (by how much timing they cost) are shown. Lenient: under 40 ms isn't mentioned.
+  //
+  // Input: pattern ('D-DU-UDU'), eighth (s), slots [{expect, result, offset}] for the whole
+  // session, as the strumming tab judges them (result: ontime, early, late, miss, extra).
+  // Output: { positions: [...per slot of the bar], findings: [{text, tip}] }.
+
+  const COACH_FLAG = 0.04;         // offsets beyond 40 ms are worth mentioning
+  const COACH_MIN_HEARD = 3;       // strums needed at a position before judging it
+  const COACH_MAX_FINDINGS = 3;
+  const STROKE_WORD = { D: 'down-strum', U: 'up-strum' };
+
+  const coachMs = seconds => Math.round(Math.abs(seconds) * 1000);
+  const mean = values => values.reduce((sum, v) => sum + v, 0) / values.length;
+  const medianOf = values => {
+    const sorted = values.slice().sort((a, b) => a - b);
+    const mid = sorted.length >> 1;
+    return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  };
+  const earlyLate = offset => (offset < 0 ? 'early' : 'late');
+
+  // "2" for a beat, "the & after 2" for the eighth note between beats.
+  function slotPlace(i) {
+    return i % 2 === 0 ? `"${COUNT_LABELS[i]}"` : `the "&" after ${COUNT_LABELS[i - 1]}`;
+  }
+  function joinAnd(items) {
+    if (items.length < 2) return items.join('');
+    return items.slice(0, -1).join(', ') + ' and ' + items[items.length - 1];
+  }
+
+  function strumCoach({ pattern, eighth, slots }) {
+    const heardResults = ['ontime', 'early', 'late'];
+    const bars = Math.floor(slots.length / SLOTS_PER_BAR);
+
+    // Per position in the bar: how often a strum was heard, on time, its typical offset, and
+    // for empty slots how often the strings were hit.
+    const positions = pattern.split('').map((stroke, i) => {
+      const atPosition = slots.filter((_, s) => s % SLOTS_PER_BAR === i);
+      const heard = atPosition.filter(slot => heardResults.includes(slot.result));
+      return {
+        i,
+        stroke,
+        total: atPosition.length,
+        heard: heard.length,
+        onTime: heard.filter(slot => slot.result === 'ontime').length,
+        missed: atPosition.filter(slot => slot.result === 'miss').length,
+        hits: stroke === '-' ? atPosition.filter(slot => slot.result === 'extra').length : 0,
+        offset: heard.length >= COACH_MIN_HEARD ? medianOf(heard.map(slot => slot.offset)) : null,
+      };
+    });
+    const judged = positions.filter(p => p.stroke !== '-' && p.offset != null);
+    const candidates = []; // {weight (seconds of timing error x strums), text, tip}
+
+    // Speeding up or slowing down within each bar: the second half of the bar clearly earlier
+    // (or later) than the first. Checked first, because it explains the "where" better.
+    let withinBar = null;
+    const firstHalf = judged.filter(p => p.i < SLOTS_PER_BAR / 2);
+    const secondHalf = judged.filter(p => p.i >= SLOTS_PER_BAR / 2);
+    if (firstHalf.length && secondHalf.length) {
+      const change = mean(secondHalf.map(p => p.offset)) - mean(firstHalf.map(p => p.offset));
+      const worst = mean(secondHalf.map(p => p.offset));
+      if (Math.abs(change) >= 0.05 && Math.abs(worst) >= COACH_FLAG) {
+        withinBar = change < 0 ? 'faster' : 'slower';
+        const first = positions[0];
+        const firstOnTime = first.offset != null && Math.abs(first.offset) < COACH_FLAG;
+        candidates.push({
+          weight: Math.abs(change) * secondHalf.reduce((n, p) => n + p.heard, 0),
+          text: withinBar === 'faster'
+            ? `You speed up during each bar: the second half comes about ${coachMs(worst)} ms early` +
+              (firstOnTime ? ', then you start fresh on the "1".' : '.')
+            : `You slow down during each bar: the second half comes about ${coachMs(worst)} ms late.`,
+          tip: 'Keep your strumming hand moving down and up at an even pace through the whole bar, also on the empty slots.',
+        });
+      }
+    }
+
+    // Where in the bar strums are off (only if it isn't simply speeding up or slowing down).
+    const flagged = judged.filter(p => Math.abs(p.offset) >= COACH_FLAG);
+    if (flagged.length && !withinBar) {
+      const allOff = flagged.length === judged.length;
+      const sameDirection = flagged.every(p => Math.sign(p.offset) === Math.sign(flagged[0].offset));
+      const typical = mean(flagged.map(p => p.offset));
+      const weight = mean(flagged.map(p => Math.abs(p.offset))) * flagged.reduce((n, p) => n + p.heard, 0);
+      const strokesFlagged = new Set(flagged.map(p => p.stroke));
+      const allOfOneStroke = strokesFlagged.size === 1 &&
+        judged.filter(p => p.stroke === flagged[0].stroke).length === flagged.length;
+      let text;
+      if (allOff && sameDirection) {
+        text = `Overall you ${typical < 0 ? 'rush' : 'drag'}: your strums come about ${coachMs(typical)} ms ${earlyLate(typical)}.`;
+      } else if (allOfOneStroke && sameDirection && judged.length > flagged.length) {
+        text = `Your ${STROKE_WORD[flagged[0].stroke]}s come about ${coachMs(typical)} ms ${earlyLate(typical)}; ` +
+          `the ${STROKE_WORD[flagged[0].stroke === 'D' ? 'U' : 'D']}s are on time.`;
+      } else {
+        const places = flagged.map(p => `${slotPlace(p.i)} (${coachMs(p.offset)} ms ${earlyLate(p.offset)})`);
+        text = `Off the beat: ${joinAnd(places)}.` + (allOff ? '' : ' The rest is on time.');
+      }
+      const rushing = typical < 0;
+      candidates.push({
+        weight,
+        text,
+        tip: rushing
+          ? 'Count "1 & 2 & 3 & 4 &" in your head and let each strum land on its count, not before.'
+          : 'Keep the hand moving all the time, so each strum is ready when its count comes.',
+      });
+    } else if (!flagged.length && judged.length) {
+      // Up- and down-strum slots compared, when neither is off on its own but they differ.
+      const ups = judged.filter(p => p.stroke === 'U'), downs = judged.filter(p => p.stroke === 'D');
+      if (ups.length && downs.length) {
+        const up = mean(ups.map(p => p.offset)), down = mean(downs.map(p => p.offset));
+        if (Math.abs(up - down) >= 0.035) {
+          candidates.push({
+            weight: Math.abs(up - down) * ups.reduce((n, p) => n + p.heard, 0) * 0.5,
+            text: `Your up-strums come about ${coachMs(up)} ms ${earlyLate(up)}, your down-strums ${coachMs(down)} ms ${earlyLate(down)}.`,
+            tip: 'Let the hand swing back up at the same even speed as it goes down, instead of flicking it.',
+          });
+        }
+      }
+    }
+
+    // Drifting over the session: the later bars clearly earlier or later than the first ones.
+    if (bars >= 4) {
+      const halfOf = (from, to) => slots
+        .filter((slot, s) => s >= from * SLOTS_PER_BAR && s < to * SLOTS_PER_BAR && heardResults.includes(slot.result))
+        .map(slot => slot.offset);
+      const early = halfOf(0, Math.floor(bars / 2)), late = halfOf(Math.ceil(bars / 2), bars);
+      if (early.length >= 4 && late.length >= 4) {
+        const drift = medianOf(late) - medianOf(early);
+        if (Math.abs(drift) >= 0.05) {
+          candidates.push({
+            weight: Math.abs(drift) * late.length * 0.8,
+            text: `In the second half of the session your strums came about ${coachMs(drift)} ms ` +
+              `${drift < 0 ? 'earlier' : 'later'} than at the start.`,
+            tip: drift < 0
+              ? 'Stay relaxed as you go on; if it creeps forward, play a little softer and listen for the click.'
+              : 'Keep your attention on the click until the end; a slower tempo makes that easier.',
+          });
+        }
+      }
+    }
+
+    // Hitting the strings on empty slots.
+    positions.filter(p => p.stroke === '-' && p.hits >= 2 && p.hits >= p.total * 0.25).forEach(p => {
+      candidates.push({
+        weight: p.hits * 0.15,
+        text: `Your hand touched the strings on ${slotPlace(p.i)} in ${p.hits} of ${p.total} bars, where the pattern has no strum.`,
+        tip: 'Keep swinging there, but just above the strings.',
+      });
+    });
+
+    // Strums not heard, by kind.
+    ['D', 'U'].forEach(stroke => {
+      const ofKind = positions.filter(p => p.stroke === stroke);
+      const total = ofKind.reduce((n, p) => n + p.total, 0);
+      const missed = ofKind.reduce((n, p) => n + p.missed, 0);
+      if (missed >= 3 && missed >= total * 0.15) {
+        candidates.push({
+          weight: missed * 0.2,
+          text: `${missed} of ${total} ${STROKE_WORD[stroke]}s weren't heard.`,
+          tip: stroke === 'U'
+            ? 'Brush at least two or three of the thin strings on the way up.'
+            : 'Strum a little firmer, so each strum stands out from the ringing chord.',
+        });
+      }
+    });
+
+    // Uneven timing: strums scatter a lot around their own typical position.
+    const scatter = [];
+    slots.forEach((slot, s) => {
+      const p = positions[s % SLOTS_PER_BAR];
+      if (heardResults.includes(slot.result) && p.offset != null) scatter.push(Math.abs(slot.offset - p.offset));
+    });
+    if (scatter.length >= 8) {
+      const spread = medianOf(scatter);
+      if (spread >= 0.05) {
+        candidates.push({
+          weight: spread * scatter.length * 0.5,
+          text: `Your timing varies a lot from strum to strum (about ±${coachMs(spread)} ms).`,
+          tip: 'Try 5–10 BPM slower until it feels easy, then speed up again.',
+        });
+      }
+    }
+
+    const findings = candidates.sort((a, b) => b.weight - a.weight).slice(0, COACH_MAX_FINDINGS)
+      .map(({ text, tip }) => ({ text, tip }));
+    return { positions, findings };
+  }
+
+  // ======================================================================
   // Exports
   // ======================================================================
 
   const api = {
-    createOnsetDetector, findToneStart, SLOTS_PER_BAR, COUNT_LABELS, onTimeWindow, classifyOffset,
+    createOnsetDetector, findToneStart, SLOTS_PER_BAR, COUNT_LABELS, onTimeWindow, classifyOffset, strumCoach,
     createLevelTracker, createStrumJudge, SETTLE_MS, STRING_RING_DB, bandPeakDb, localFloorDb, stringProminences,
     NOTE_NAMES, STRINGS, CHORDS, CHORD_BY_KEY, LIBRARY, INTERVALS,
     chordTones, midiToFreq, freqToMidi, pitchClass, chordNotesMidi,

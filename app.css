@@ -768,3 +768,41 @@ button.slot { min-height: 72px; }
   0% { transform: scale(1.18); }
   100% { transform: scale(1); }
 }
+
+/* ---------------------------------------------------------------- strumming coach */
+.coach { display: flex; flex-direction: column; gap: 10px; text-align: left; }
+.coach-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.coach-list li {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg);
+  border-left: 4px solid var(--accent);
+}
+.coach-list p { margin: 0; font-weight: 600; }
+.coach-list .coach-tip { margin-top: 4px; font-weight: 400; color: var(--muted); font-size: .92rem; }
+
+/* Timing per slot: label | track (early left, late right) | text */
+.slot-timing { display: grid; grid-template-columns: auto 1fr auto; gap: 8px 10px; align-items: center; }
+.st-row { display: contents; }
+.st-label { font-size: 1.05rem; white-space: nowrap; }
+.st-label b { display: inline-block; min-width: 1.1em; }
+.st-track {
+  position: relative;
+  height: 22px;
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+.st-band { position: absolute; top: 0; bottom: 0; background: var(--good-soft); }
+.st-centre { position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; margin-left: -1px; background: var(--good); }
+.st-dot {
+  position: absolute; top: 50%;
+  width: 14px; height: 14px; margin: -7px 0 0 -7px;
+  border-radius: 50%;
+  border: 2px solid var(--surface);
+}
+.st-dot.good { background: var(--good); }
+.st-dot.bad { background: var(--bad); }
+.st-text { font-size: .8rem; font-weight: 650; color: var(--muted); white-space: nowrap; text-align: right; }
+.st-text.bad { color: var(--bad); }
+.st-head .st-axis { display: flex; justify-content: space-between; font-size: .7rem; font-weight: 650; color: var(--muted); }

@@ -132,6 +132,32 @@ function replay(file) {
   console.log(`\nreplay detector: ${replayFound}/${expectedStrums} strums found, ${replayExtra} extra ` +
     `(app: ${info.slots.filter(s => s.result && s.expect !== '-' && s.result !== 'miss').length}/${expectedStrums})`);
   if (extras.length) console.log('  extra: ' + extras.join(', '));
+  // Coach findings, from the replay's own detection judged like the app does it.
+  const judgedSlots = info.slots.map(slot => ({ expect: slot.expect, result: null, offset: 0 }));
+  heard.forEach(h => {
+    const position = (h.time - latency - info.start) / info.eighth;
+    const index = Math.round(position);
+    if (index < 0 || index >= judgedSlots.length) return;
+    const slot = judgedSlots[index];
+    if (slot.expect === '-' || slot.result) {
+      if (slot.expect === '-') slot.result = 'extra';
+      return;
+    }
+    slot.offset = (position - index) * info.eighth;
+    slot.result = Music.classifyOffset(slot.offset, info.eighth);
+  });
+  judgedSlots.forEach(slot => {
+    if (slot.expect !== '-' && !slot.result) slot.result = 'miss';
+  });
+  const coach = Music.strumCoach({ pattern: info.pattern, eighth: info.eighth, slots: judgedSlots });
+  console.log('\ncoach, per slot: ' + coach.positions
+    .filter(p => p.stroke !== '-' || p.hits)
+    .map(p => `${Music.COUNT_LABELS[p.i]}${p.stroke}: ${p.offset == null ? '–' : ms(p.offset).trim() + 'ms'} ${p.onTime}/${p.total}` +
+      (p.hits ? ` hits ${p.hits}` : ''))
+    .join(' | '));
+  coach.findings.forEach(f => console.log(`  • ${f.text}\n    tip: ${f.tip}`));
+  if (!coach.findings.length) console.log('  (no findings)');
+
   if (offsets.length) {
     console.log(`\ntypical offset ${ms(median(offsets)).trim()} ms (negative = early), ` +
       `spread ${ms(median(offsets.map(o => Math.abs(o - median(offsets))))).trim()} ms`);

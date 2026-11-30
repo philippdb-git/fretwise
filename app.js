@@ -1486,7 +1486,6 @@
     const MAX_LATENCY = 0.6;            // seconds; longer delays are treated as a failed check
     const MISS_GRACE = 0.3;             // seconds after a slot before an unheard strum counts as missed
     const METER_DOTS = 8;               // recent strums shown on the timing meter
-    const RUSH_DRAG = 0.035;            // typical offset (s) beyond which you rush or drag
     const CLICK_AGREE = 0.03;           // count-in click delays within this of the median agree
     const CLICK_MIN_HEARD = 2;          // agreeing count-in clicks needed to trust the measurement
     const RING_SECONDS = 2;             // recent microphone audio kept for finding the clicks
@@ -2085,9 +2084,8 @@
         counts.appendChild(item);
       });
 
-      byId('sgTendency').textContent = tendencyText(strums);
       byId('sgDelayLine').textContent = delayText(finished);
-      renderSlotStats(finished);
+      renderCoach(finished);
       panel('done');
     }
 
@@ -2102,52 +2100,80 @@
         'may be off. Turn the volume up, or with headphones do the timing check once.';
     }
 
-    // Rushing or dragging: the median offset of all strums that were heard.
-    function tendencyText(strums) {
-      const offsets = strums.filter(slot => ['ontime', 'early', 'late'].includes(slot.result)).map(slot => slot.offset);
-      if (offsets.length < 6) return '';
-      const typical = median(offsets);
-      const ms = Math.round(Math.abs(typical) * 1000);
-      if (typical < -RUSH_DRAG) return `You tend to rush: your strums come about ${ms} ms before the click.`;
-      if (typical > RUSH_DRAG) return `You tend to drag: your strums come about ${ms} ms after the click.`;
-      return 'No rushing or dragging: your strums are centred on the beat.';
-    }
+    // ---- coach: timing per slot and findings with tips
+    // One row per slot of the pattern: where its strums landed on average (a dot on a track,
+    // early on the left, late on the right, the blue band is on time), how many were on time,
+    // and for empty slots how often the strings were hit. Then the coach's findings.
+    function renderCoach(finished) {
+      const coach = Music.strumCoach({ pattern: finished.pattern, eighth: finished.eighth, slots: finished.slots });
+      const window = Music.onTimeWindow(finished.eighth);
+      const span = finished.eighth / 2; // the track spans ±half an eighth note
+      const percent = offset => clamp(50 + 50 * offset / span, 3, 97);
 
-    // "2" for a beat, "the & after 2" for the eighth note between beats.
-    function slotName(i) {
-      return i % 2 === 0 ? `"${Music.COUNT_LABELS[i]}"` : `the "&" after ${Music.COUNT_LABELS[i - 1]}`;
-    }
+      const rows = byId('sgSlotTiming');
+      rows.innerHTML = '';
+      const head = document.createElement('div');
+      head.className = 'st-row st-head';
+      head.innerHTML = '<span></span><span class="st-axis"><span>early</span><span>on time</span><span>late</span></span><span></span>';
+      rows.appendChild(head);
 
-    // Share of strums on time for each slot of the pattern, over all bars.
-    function renderSlotStats(finished) {
-      const cells = renderCells(byId('sgSlotStats'), finished.pattern);
-      const shares = [];
-      cells.forEach((cell, i) => {
-        if (finished.pattern[i] === '-') return;
-        let onTime = 0, total = 0;
-        for (let s = i; s < finished.slots.length; s += SLOTS) {
-          total++;
-          if (finished.slots[s].result === 'ontime') onTime++;
+      coach.positions.forEach(position => {
+        if (position.stroke === '-' && !position.hits) return;
+        const row = document.createElement('div');
+        row.className = 'st-row';
+
+        const label = document.createElement('span');
+        label.className = 'st-label';
+        label.innerHTML = `<b>${Music.COUNT_LABELS[position.i]}</b> ${GLYPH[position.stroke]}`;
+
+        const track = document.createElement('span');
+        track.className = 'st-track';
+        const band = document.createElement('span');
+        band.className = 'st-band';
+        band.style.left = percent(-window) + '%';
+        band.style.width = (percent(window) - percent(-window)) + '%';
+        const centre = document.createElement('span');
+        centre.className = 'st-centre';
+        track.append(band, centre);
+
+        const text = document.createElement('span');
+        text.className = 'st-text';
+        if (position.stroke === '-') {
+          text.textContent = `hit ${position.hits}×`;
+          text.classList.add('bad');
+        } else if (position.offset == null) {
+          text.textContent = `${position.onTime}/${position.total} on time`;
+        } else {
+          const offTime = Math.abs(position.offset) > window;
+          const dot = document.createElement('span');
+          dot.className = 'st-dot ' + (offTime ? 'bad' : 'good');
+          dot.style.left = percent(position.offset) + '%';
+          track.appendChild(dot);
+          const ms = Math.round(Math.abs(position.offset) * 1000);
+          const where = ms < 10 ? 'on the beat' : `${ms} ms ${position.offset < 0 ? 'early' : 'late'}`;
+          text.textContent = `${position.onTime}/${position.total} · ${where}`;
+          if (offTime) text.classList.add('bad');
         }
-        const pct = Math.round(100 * onTime / total);
-        shares.push({ i, pct });
-        cell.querySelector('.note').textContent = pct + '%';
-        cell.classList.add(pct >= 70 ? 'ontime' : 'weak');
+        row.append(label, track, text);
+        rows.appendChild(row);
       });
-      const tip = byId('sgSlotTip');
-      tip.textContent = '';
-      if (shares.length > 1) {
-        const lowest = Math.min(...shares.map(share => share.pct));
-        const highest = Math.max(...shares.map(share => share.pct));
-        if (highest - lowest >= 15) {
-          const weakest = shares.filter(share => share.pct === lowest);
-          const strokes = new Set(weakest.map(share => finished.pattern[share.i]));
-          let what = strokes.size === 1 ? STROKE_NAME[finished.pattern[weakest[0].i]] : 'strum';
-          if (weakest.length > 1) what += 's';
-          tip.textContent = `Weakest: the ${what} on ${joinWithAnd(weakest.map(share => slotName(share.i)))} ` +
-            `(${lowest}% on time).`;
-        }
-      }
+
+      const list = byId('sgCoach');
+      list.innerHTML = '';
+      const findings = coach.findings.length ? coach.findings : [{
+        text: 'Nice and steady: no timing problems stood out.',
+        tip: 'Try it 5 BPM faster, or a pattern with more up-strums.',
+      }];
+      findings.forEach(finding => {
+        const item = document.createElement('li');
+        const text = document.createElement('p');
+        text.textContent = finding.text;
+        const tip = document.createElement('p');
+        tip.className = 'coach-tip';
+        tip.textContent = finding.tip;
+        item.append(text, tip);
+        list.appendChild(item);
+      });
     }
 
     // toSetup = false: stop quietly (tab change). A results screen is left alone.

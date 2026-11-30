@@ -205,13 +205,14 @@
       <div class="big-stat"><span id="sgScore">0</span><small>% on time</small></div>
       <p id="sgDoneLine" class="fine"></p>
       <div class="sg-counts" id="sgCounts"></div>
-      <p id="sgTendency"></p>
-      <p id="sgDelayLine" class="fine"></p>
-      <div>
-        <div class="stats-head">Per slot (% on time)</div>
-        <div class="pattern" id="sgSlotStats"></div>
-        <p class="fine stat-tip" id="sgSlotTip"></p>
+      <div class="coach">
+        <div class="stats-head">Coach</div>
+        <ul class="coach-list" id="sgCoach"></ul>
+        <div class="stats-head">Timing per slot</div>
+        <div class="slot-timing" id="sgSlotTiming"></div>
+        <p class="fine">Where your strums landed on average, and how many were on time. The blue band is on time.</p>
       </div>
+      <p id="sgDelayLine" class="fine"></p>
       <button class="btn primary wide" id="sgAgain" type="button">Again</button>
       <button class="btn ghost wide" id="sgChange" type="button">Change pattern or tempo</button>
       <button class="btn ghost wide" id="sgDebugSave" type="button" hidden>Save debug recording</button>
