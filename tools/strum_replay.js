@@ -11,7 +11,8 @@
 //     its offset, loudness and the app's verdict
 //   - the strums heard again here by the same detector, to check the replay matches the app
 //
-// FRETWISE_LATENCY_MS=<ms> re-judges with another sound delay.
+// FRETWISE_LATENCY_MS=<ms> re-judges with another sound delay. FRETWISE_RISE_DB,
+// FRETWISE_OVER_FLOOR_DB and FRETWISE_FLOOR_RISE (dB/s) try other detector settings.
 const fs = require('fs');
 const path = require('path');
 const Music = require('../music.js');
@@ -72,7 +73,11 @@ function replay(file) {
   }
 
   // The same detector over the recorded audio.
-  const detector = Music.createOnsetDetector(rate, { refractory: Math.min(0.3, Math.max(0.09, info.eighth * 0.6)) });
+  const tuning = {};
+  if (process.env.FRETWISE_RISE_DB) tuning.riseDb = +process.env.FRETWISE_RISE_DB;
+  if (process.env.FRETWISE_OVER_FLOOR_DB) tuning.overFloorDb = +process.env.FRETWISE_OVER_FLOOR_DB;
+  if (process.env.FRETWISE_FLOOR_RISE) tuning.floorRisePerSecond = +process.env.FRETWISE_FLOOR_RISE;
+  const detector = Music.createOnsetDetector(rate, { refractory: Math.min(0.3, Math.max(0.09, info.eighth * 0.6)), ...tuning });
   const heard = [];
   for (let pos = 0; pos < x.length; pos += 1920) {
     detector.process(x.subarray(pos, pos + 1920)).forEach(o => heard.push({ time: timeOf(o.sample), db: o.db, rise: o.rise }));
@@ -105,6 +110,27 @@ function replay(file) {
       `  ${near ? ms(near.offset).padStart(6) : '      '}  ${near ? near.db.toFixed(0).padStart(3) : '   '}` +
       `  ${near ? near.rise.toFixed(1).padStart(5) : '     '}  ${slot.result || ''}`);
   });
+  // The replay's own strums (with any FRETWISE_* settings), judged the same way.
+  const taken = new Set();
+  let replayFound = 0, replayExtra = 0;
+  const extras = [];
+  heard.forEach(h => {
+    const index = Math.round((h.time - latency - info.start) / info.eighth);
+    if (index < 0 || index >= info.slots.length) return;
+    if (info.slots[index].expect === '-' || taken.has(index)) {
+      replayExtra++;
+      const offset = h.time - latency - (info.start + index * info.eighth);
+      extras.push(`${(h.time - info.captureStartTime).toFixed(3)}s (slot ${index}, ${ms(offset).trim()} ms, ${h.db.toFixed(0)} dB, +${h.rise.toFixed(1)})`);
+    }
+    else {
+      taken.add(index);
+      replayFound++;
+    }
+  });
+  const expectedStrums = info.slots.filter(slot => slot.expect !== '-').length;
+  console.log(`\nreplay detector: ${replayFound}/${expectedStrums} strums found, ${replayExtra} extra ` +
+    `(app: ${info.slots.filter(s => s.result && s.expect !== '-' && s.result !== 'miss').length}/${expectedStrums})`);
+  if (extras.length) console.log('  extra: ' + extras.join(', '));
   if (offsets.length) {
     console.log(`\ntypical offset ${ms(median(offsets)).trim()} ms (negative = early), ` +
       `spread ${ms(median(offsets.map(o => Math.abs(o - median(offsets))))).trim()} ms`);

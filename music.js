@@ -569,10 +569,15 @@
   const ONSET_SHORT_HOPS = 4;     // "now": the last 4 hops (about 11 ms)
   const ONSET_BEFORE_FROM = 8;    // "before": hops 8..20 back (about 20–55 ms ago)
   const ONSET_BEFORE_TO = 20;
-  const ONSET_RISE_DB = 4;        // energy jump that counts as a new strum (lenient on purpose,
-                                  // so light up-strums over a ringing chord still count)
+  const ONSET_RISE_DB = 5.5;      // energy jump that counts as a new strum (tuned on real phone
+                                  // recordings: all strums found, smaller jumps were mostly noise)
   const ONSET_MIN_DB = -62;       // ignore jumps quieter than this (band energy, dBFS)
   const ONSET_OVER_FLOOR_DB = 15; // ... and jumps less than this above the room noise
+  // How fast the room-noise level may creep up (dB per second) when nothing quieter is heard.
+  // Zero: the room noise is learned during the silent count-in and kept for the session.
+  // During non-stop strumming the quietest level is the ringing chord, not the room; a floor
+  // allowed to rise climbed up to the ringing within seconds and then hid real strums.
+  const ONSET_FLOOR_RISE_PER_S = 0;
   // After a strum, further jumps are ignored for this long. A slow strum across six strings
   // gets louder string by string for up to ~200 ms; the app sets this from the tempo
   // (createOnsetDetector's `refractory` option), so it never swallows the next eighth note.
@@ -620,8 +625,8 @@
       sum: 0,                                        // energy of the hop being filled
       energy: new Float64Array(ONSET_HISTORY),       // ring buffer of recent hop energies
       db: new Float64Array(ONSET_HISTORY).fill(-120),
-      // Room noise: the quietest recent "before" level (a 33 ms average, so single quiet hops
-      // don't pull it down), rising slowly (about 4 dB per second) to follow a noisier room.
+      // Room noise: the quietest "before" level so far (a 33 ms average, so single quiet hops
+      // don't pull it down), normally learned during the count-in.
       floorDb: null,
     };
   }
@@ -629,14 +634,21 @@
   // Feed it consecutive blocks of samples; it returns the strums that started in them.
   // Each onset: { sample (index since the first sample fed), time (seconds), db, rise }.
   // options.refractory: seconds after an onset in which no new one is reported.
-  function createOnsetDetector(sampleRate, { refractory = ONSET_REFRACTORY_S } = {}) {
+  // options.riseDb, overFloorDb, floorRisePerSecond: override the constants above (for tuning
+  // with tools/strum_replay.js).
+  function createOnsetDetector(sampleRate, {
+    refractory = ONSET_REFRACTORY_S,
+    riseDb = ONSET_RISE_DB,
+    overFloorDb = ONSET_OVER_FLOOR_DB,
+    floorRisePerSecond = ONSET_FLOOR_RISE_PER_S,
+  } = {}) {
     const bands = ONSET_BANDS.map(([low, high]) => createOnsetBand(low, high, sampleRate));
     const topCut = [1, 2, 3].map(() => biquad('lowpass', ONSET_TOP_HZ, sampleRate));
     let hopsDone = 0;            // hops completed so far
     let count = 0;               // samples in the hop being filled
     let sampleIndex = 0;         // samples fed so far
     let lastOnsetSample = -Infinity;
-    const FLOOR_RISE_PER_HOP = 4 * ONSET_HOP / sampleRate;
+    const floorRisePerHop = floorRisePerSecond * ONSET_HOP / sampleRate;
     // Phones sometimes deliver a short stretch of pure digital silence (an audio dropout).
     // The sound coming back after it is a huge jump but no strum, so no onset is reported
     // while a silent hop is among the recent hops.
@@ -652,13 +664,16 @@
     }
 
     // Rise of one band at the hop just completed, or null if this band shows no strum.
-    function bandRise(band) {
+    function bandRise(band, silentRecently) {
       const nowDb = meanDb(band, 0, ONSET_SHORT_HOPS - 1);
       const beforeDb = meanDb(band, ONSET_BEFORE_FROM, ONSET_BEFORE_TO);
-      if (band.floorDb == null || beforeDb < band.floorDb) band.floorDb = beforeDb;
-      else band.floorDb += FLOOR_RISE_PER_HOP;
+      if (!silentRecently) {
+        if (band.floorDb == null || beforeDb < band.floorDb) band.floorDb = beforeDb;
+        else band.floorDb += floorRisePerHop;
+      }
       const rise = nowDb - beforeDb;
-      if (rise < ONSET_RISE_DB || nowDb < ONSET_MIN_DB || nowDb < band.floorDb + ONSET_OVER_FLOOR_DB) return null;
+      const floorDb = band.floorDb == null ? -120 : band.floorDb;
+      if (rise < riseDb || nowDb < ONSET_MIN_DB || nowDb < floorDb + overFloorDb) return null;
       return { band, rise, nowDb, beforeDb };
     }
 
@@ -677,8 +692,9 @@
       if (hopsDone < ONSET_HISTORY) return;
 
       // Every band updates its noise floor, so evaluate all of them before picking one.
-      const rises = bands.map(bandRise).filter(Boolean);
-      if (!rises.length || hopsDone - lastSilentHop <= ONSET_HISTORY) return;
+      const silentRecently = hopsDone - lastSilentHop <= ONSET_HISTORY;
+      const rises = bands.map(band => bandRise(band, silentRecently)).filter(Boolean);
+      if (!rises.length || silentRecently) return;
       const hopEndSample = sampleIndex;
       if ((hopEndSample - lastOnsetSample) / sampleRate < refractory) return;
       const best = rises.reduce((a, b) => (b.rise > a.rise ? b : a));
