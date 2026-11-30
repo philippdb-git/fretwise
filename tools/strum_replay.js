@@ -11,7 +11,8 @@
 //     its offset, loudness and the app's verdict
 //   - the strums heard again here by the same detector, to check the replay matches the app
 //
-// FRETWISE_LATENCY_MS=<ms> re-judges with another sound delay. FRETWISE_RISE_DB,
+// FRETWISE_LATENCY_MS=<ms> re-judges with another sound delay. FRETWISE_TABLE=replay fills the
+// slot table from the replay's detection instead of the app's. FRETWISE_RISE_DB,
 // FRETWISE_OVER_FLOOR_DB and FRETWISE_FLOOR_RISE (dB/s) try other detector settings.
 const fs = require('fs');
 const path = require('path');
@@ -97,7 +98,7 @@ function replay(file) {
   const offsets = [];
   info.slots.forEach((slot, i) => {
     const target = info.start + i * info.eighth;
-    const near = appOnsets
+    const near = (process.env.FRETWISE_TABLE === 'replay' ? heard : appOnsets)
       .map(o => ({ ...o, offset: o.time - latency - target }))
       .filter(o => Math.abs(o.offset) < info.eighth / 2)
       .sort((a, b) => Math.abs(a.offset) - Math.abs(b.offset))[0];
