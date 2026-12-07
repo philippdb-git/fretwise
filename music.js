@@ -10,6 +10,7 @@
 //   6. Live analysis: level tracking and strum judging (shared with the offline tests)
 //   7. Strum onsets and timing (strumming practice)
 //   8. Strumming coach: findings and tips from one session
+//   9. Chord changes: which changes are common in songs, for picking the next chord
 (function (root) {
   'use strict';
 
@@ -1095,11 +1096,61 @@
   }
 
   // ======================================================================
+  // 9. Chord changes: which changes are common in songs
+  // ======================================================================
+  //
+  // The drills pick the next chord at random, but common changes (ones that turn up in many
+  // songs) come up more often. A change is common when both chords belong to the same keys:
+  // a song in G uses G, C, D and Em, so G -> C is common and G -> B7 is not. Also common: a
+  // minor chord and the major or 7th chord a fifth above it (Am -> E, Em -> B7, Dm -> A7),
+  // the usual change in songs in a minor key.
+
+  // Which chords of a major key each chord type can be, as semitones above the key's note:
+  // major chords on I, IV and V; maj7 on I and IV; 7th chords on V; minor chords on ii, iii, vi.
+  const KEY_DEGREES = { '': [0, 5, 7], maj7: [0, 5], 7: [7], m: [2, 4, 9] };
+  const CHANGE_WEIGHT_RARE = 1;     // the chords share no key
+  const CHANGE_WEIGHT_FAIRLY = 2;   // they share one key
+  const CHANGE_WEIGHT_COMMON = 4;   // they share two or more keys, or minor -> its V
+
+  function parseChordKey(key) {
+    const m = /^([A-G]#?)(m|7|maj7)?$/.exec(key);
+    return m ? { root: NOTE_NAMES.indexOf(m[1]), type: m[2] || '' } : null;
+  }
+
+  // How common the change between chord keys a and b is (either direction): 1, 2 or 4.
+  function changeWeight(a, b) {
+    const x = parseChordKey(a), y = parseChordKey(b);
+    if (!x || !y) return CHANGE_WEIGHT_RARE;
+    const minorToFifth = (m, other) => m.type === 'm' && (other.type === '' || other.type === '7') &&
+      (other.root - m.root + 12) % 12 === 7;
+    if (minorToFifth(x, y) || minorToFifth(y, x)) return CHANGE_WEIGHT_COMMON;
+    const inKey = (chord, tonic) => KEY_DEGREES[chord.type].includes((chord.root - tonic + 12) % 12);
+    let sharedKeys = 0;
+    for (let tonic = 0; tonic < 12; tonic++) if (inKey(x, tonic) && inKey(y, tonic)) sharedKeys++;
+    if (sharedKeys >= 2) return CHANGE_WEIGHT_COMMON;
+    return sharedKeys === 1 ? CHANGE_WEIGHT_FAIRLY : CHANGE_WEIGHT_RARE;
+  }
+
+  // Picks the next chord from `keys` after `previous` (never the same one again), with common
+  // changes more likely. `random` returns 0..1 (Math.random, or a fixed one for tests).
+  function pickNextChord(keys, previous, random = Math.random) {
+    const options = keys.filter(key => key !== previous);
+    if (!options.length) return previous;
+    const weights = options.map(key => (previous ? changeWeight(previous, key) : 1));
+    let r = random() * weights.reduce((sum, w) => sum + w, 0);
+    for (let i = 0; i < options.length; i++) {
+      r -= weights[i];
+      if (r < 0) return options[i];
+    }
+    return options[options.length - 1];
+  }
+
+  // ======================================================================
   // Exports
   // ======================================================================
 
   const api = {
-    median, upperMedian, joinWithAnd, STROKE_NAMES,
+    median, upperMedian, joinWithAnd, STROKE_NAMES, changeWeight, pickNextChord,
     MAX_SOUND_DELAY, STRUM_MISS_GRACE, strumRefractory, judgeStrums,
     createOnsetDetector, findToneStart, SLOTS_PER_BAR, COUNT_LABELS, onTimeWindow, classifyOffset, strumCoach,
     createLevelTracker, createStrumJudge, SETTLE_MS, STRING_RING_DB, bandPeakDb, localFloorDb, stringProminences,

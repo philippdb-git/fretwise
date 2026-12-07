@@ -271,5 +271,38 @@ function clickInto(out, at, freq, amp) {
   }
 }
 
+// Chord changes: common ones weigh more, and the picker never repeats a chord.
+{
+  console.log('\nchord changes');
+  const cases = [
+    ['Am', 'C', 4], ['Em', 'G', 4], ['C', 'G', 4], ['A', 'D', 4], ['A', 'E', 4], ['E', 'Am', 4], ['B7', 'Em', 4],
+    ['Dm', 'A7', 4], ['C', 'D', 2], ['G', 'G7', 2], ['B7', 'E', 2], ['A', 'F', 1], ['B7', 'C', 1], ['A7', 'B7', 1],
+  ];
+  for (const [a, b, expected] of cases) {
+    const w = Music.changeWeight(a, b);
+    const ok = w === expected && Music.changeWeight(b, a) === expected;
+    if (!ok) fail++;
+    console.log(`${ok ? 'ok  ' : 'FAIL'} ${a} - ${b}: weight ${w}`);
+  }
+  let seed = 1;
+  const random = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const set = ['A', 'D', 'F', 'G'];
+  const counts = {};
+  let repeats = 0;
+  for (let i = 0; i < 20000; i++) {
+    const next = Music.pickNextChord(set, 'A', random);
+    if (next === 'A') repeats++;
+    counts[next] = (counts[next] || 0) + 1;
+  }
+  // After A: D weighs 4, G 2, F 1, so D comes about 4/7 of the time.
+  const share = counts.D / 20000;
+  const ok = repeats === 0 && share > 0.54 && share < 0.6 && counts.F > 2000;
+  if (!ok) fail++;
+  console.log(`${ok ? 'ok  ' : 'FAIL'} after A: D ${counts.D}, G ${counts.G}, F ${counts.F}, repeats ${repeats}`);
+  const single = Music.pickNextChord(['C'], 'C');
+  if (single !== 'C') fail++;
+  console.log(`${single === 'C' ? 'ok  ' : 'FAIL'} a one-chord set keeps that chord`);
+}
+
 console.log(`\n${fail ? fail + ' failures' : 'all passed'}; wrong-chord accepts: ${wrongAccepts}`);
 process.exit(fail ? 1 : 0);

@@ -799,16 +799,14 @@
       status(Engine.running ? STRUM_PROMPT : MIC_PROMPT);
     }
 
-    // Random (never the same chord twice in a row) or in list order.
+    // Random (never the same chord twice in a row, common changes more likely) or in list order.
     function next() {
       clearTimeout(nextTimer); // "Next chord" during the celebration moves on only once
       nextTimer = null;
       const list = state.prefs.practice;
       let key;
       if (state.prefs.shuffle && list.length > 1) {
-        do {
-          key = list[Math.floor(Math.random() * list.length)];
-        } while (current && key === current.key);
+        key = Music.pickNextChord(list, current && current.key);
       } else {
         order = (order + 1) % list.length;
         key = list[order];
@@ -1138,13 +1136,11 @@
       return [...state.prefs.metroSeq].sort().join(' · ') + ` @ ${state.prefs.bpm}`;
     }
 
-    // A fresh random order for every drill: random first chord, never the same chord twice in a row.
+    // A fresh random order for every drill: random first chord, never the same chord twice in
+    // a row, common changes more likely (see Music.pickNextChord).
     function randomOrder(set, n) {
       const out = [];
-      for (let i = 0; i < n; i++) {
-        const options = set.filter(key => key !== out[i - 1]);
-        out.push(options[Math.floor(Math.random() * options.length)]);
-      }
+      for (let i = 0; i < n; i++) out.push(Music.pickNextChord(set, out[i - 1]));
       return out;
     }
 
