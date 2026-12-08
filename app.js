@@ -1033,11 +1033,16 @@
   // Phones play a click and hear the guitar with a delay (speaker + microphone, often
   // 100–250 ms). The strumming tab measures it from its count-in clicks and saves it.
 
+  // A delay the browser reports, limited to 0..MAX_SOUND_DELAY. Phones can report nonsense
+  // (a metronome count-in once showed "Get ready… 286" after a strumming session, which an
+  // output delay of minutes would explain), and a bad value must never freeze the screen.
+  const saneDelay = seconds => clamp(Number.isFinite(seconds) ? seconds : 0, 0, Music.MAX_SOUND_DELAY);
+
   // The last measured delay, or a rough guess from what the browser reports.
   function soundDelay() {
-    if (state.prefs.strumLatency != null) return state.prefs.strumLatency;
+    if (state.prefs.strumLatency != null) return saneDelay(state.prefs.strumLatency);
     const ctx = Engine.ctx;
-    return (ctx.outputLatency || 0) + (ctx.baseLatency || 0) + 0.02;
+    return saneDelay((ctx.outputLatency || 0) + (ctx.baseLatency || 0) + 0.02);
   }
 
   // Many phones report a much too small output delay (one measured 125 ms round trip but
@@ -1054,8 +1059,8 @@
   // measured for this session (or null).
   function heardTime(measuredDelay) {
     const ctx = Engine.ctx;
-    const minimumShift = measuredDelay ? Math.max(0, measuredDelay - TYPICAL_MIC_DELAY) : 0;
-    const fallback = ctx.currentTime - Math.max(ctx.outputLatency || ctx.baseLatency || 0, minimumShift);
+    const minimumShift = measuredDelay ? saneDelay(measuredDelay - TYPICAL_MIC_DELAY) : 0;
+    const fallback = ctx.currentTime - Math.max(saneDelay(ctx.outputLatency || ctx.baseLatency || 0), minimumShift);
     if (!ctx.getOutputTimestamp) return fallback;
     const stamp = ctx.getOutputTimestamp();
     if (!(stamp.contextTime > 0 && stamp.performanceTime > 0)) return fallback;
