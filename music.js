@@ -11,6 +11,7 @@
 //   7. Strum onsets and timing (strumming practice)
 //   8. Strumming coach: findings and tips from one session
 //   9. Chord changes: which changes are common in songs, for picking the next chord
+//  10. Practice streak and minutes played per day (the Progress tab)
 (function (root) {
   'use strict';
 
@@ -1146,11 +1147,72 @@
   }
 
   // ======================================================================
+  // 10. Practice streak and minutes played per day
+  // ======================================================================
+  //
+  // Days are local dates as 'YYYY-MM-DD' strings. Pure functions: the current time is passed
+  // in, so the tests can try any date (month and year ends, clock changes).
+
+  const DAILY_GOAL_MINUTES = 10;
+
+  // Local date as 'YYYY-MM-DD'.
+  function dayString(date) {
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return date.getFullYear() + '-' + month + '-' + day;
+  }
+
+  // The day `delta` days before (negative) or after `day`. Calendar days, not 24-hour steps,
+  // so days of 23 or 25 hours (clock changes) don't matter; noon keeps clear of midnight.
+  function shiftDay(day, delta) {
+    const [y, m, d] = day.split('-').map(Number);
+    return dayString(new Date(y, m - 1, d + delta, 12));
+  }
+
+  // Practice days in a row up to `today`, or up to yesterday while today has no practice yet
+  // (the streak isn't lost until a whole day is missed).
+  function currentStreak(days, today) {
+    const practiced = new Set(days);
+    let day = practiced.has(today) ? today : shiftDay(today, -1);
+    let count = 0;
+    while (practiced.has(day)) {
+      count++;
+      day = shiftDay(day, -1);
+    }
+    return count;
+  }
+
+  // Longest run of practice days in a row ever.
+  function bestStreak(days) {
+    let best = 0, run = 0, previous = null;
+    [...new Set(days)].sort().forEach(day => {
+      run = previous === shiftDay(day, -1) ? run + 1 : 1;
+      best = Math.max(best, run);
+      previous = day;
+    });
+    return best;
+  }
+
+  // Counts the minute of `now` (a Date) as played, unless it was counted already.
+  // played: {'YYYY-MM-DD': minutes}; lastMinute: the last minute counted (minutes since 1970).
+  // Returns null if this minute was already counted, else the new values:
+  // { lastMinute, day, minutes (played that day), goalReached (true only for the minute that
+  // reaches the daily goal, so the "goal done" message shows once) }.
+  function countPlayedMinute(played, lastMinute, now) {
+    const minute = Math.floor(now.getTime() / 60000);
+    if (minute === lastMinute) return null;
+    const day = dayString(now);
+    const minutes = (played[day] || 0) + 1;
+    return { lastMinute: minute, day, minutes, goalReached: minutes === DAILY_GOAL_MINUTES };
+  }
+
+  // ======================================================================
   // Exports
   // ======================================================================
 
   const api = {
     median, upperMedian, joinWithAnd, STROKE_NAMES, changeWeight, pickNextChord,
+    DAILY_GOAL_MINUTES, dayString, shiftDay, currentStreak, bestStreak, countPlayedMinute,
     MAX_SOUND_DELAY, STRUM_MISS_GRACE, strumRefractory, judgeStrums,
     createOnsetDetector, findToneStart, SLOTS_PER_BAR, COUNT_LABELS, onTimeWindow, classifyOffset, strumCoach,
     createLevelTracker, createStrumJudge, SETTLE_MS, STRING_RING_DB, bandPeakDb, localFloorDb, stringProminences,
