@@ -12,6 +12,7 @@
 //   8. Strumming coach: findings and tips from one session
 //   9. Chord changes: which changes are common in songs, for picking the next chord
 //  10. Practice streak and minutes played per day (the Progress tab)
+//  11. Session timing: the phone's sound delay, drill and strumming screens
 (function (root) {
   'use strict';
 
@@ -389,6 +390,10 @@
   const STEADY_RANGE = 1.26;
   // Per-frame fade of the remembered strum peak (0.97 per 40 ms = about -6.5 dB per second).
   const STRUM_PEAK_FADE = 0.97;
+  // A jump this soon after a strum started is still that strum's attack (the frame after the
+  // attack compares itself with the level before the strum and would count it twice).
+  // 100 ms is well under the closest strums played (eighth notes at 140 BPM: 214 ms).
+  const MIN_STRUM_GAP_MS = 100;
 
   function createLevelTracker() {
     // Current noise-floor estimate (RMS). Starts low (-80 dBFS) and is raised by what the
@@ -449,7 +454,7 @@
         const isFirstSound = onsetId === 0;
         // A strum's attack can be spread over two frames, so also compare with 80 ms ago.
         const rose = rms > prevRms * 2 || rms > prevRms2 * 2.5;
-        const suddenJump = rose && rms > strumPeak * 0.5;
+        const suddenJump = rose && rms > strumPeak * 0.5 && now - onsetAt >= MIN_STRUM_GAP_MS;
         if (loud && (pausedLongEnough || isFirstSound || suddenJump)) {
           onsetAt = now;
           onsetId++;
@@ -470,7 +475,10 @@
   }
 
   // The FFT window still holds the pick attack (energy at every pitch) for a while after a strum.
-  const SETTLE_MS = 120;
+  // 160 ms: until the double-counted attack was fixed (MIN_STRUM_GAP_MS), judging started
+  // 40 ms after the onset plus 120 ms; real recordings showed the strings ring clearer this
+  // late, so judging still starts 160 ms after the strum.
+  const SETTLE_MS = 160;
   // A string rings when its pitch stands this far (median over the strum) above the nearby
   // spectrum. Tuned on 36 real recordings (tools/analyze.js): clean strings ended around
   // 21 dB or more but can sit near 16 dB early in a strum; muted or unpressed strings were
@@ -1207,12 +1215,128 @@
   }
 
   // ======================================================================
+  // 11. Session timing: the phone's sound delay, drill and strumming screens
+  // ======================================================================
+  //
+  // Pure functions for the timing the app's screens use, so the tests can check them with
+  // any clock values. Times are AudioContext seconds.
+
+  // A delay (seconds) limited to 0..MAX_SOUND_DELAY. Phones can report nonsense (a metronome
+  // count-in once showed "Get ready… 286" after a strumming session, which an output delay of
+  // minutes explains), and a bad value must never freeze a screen.
+  function saneDelay(seconds) {
+    return Math.min(MAX_SOUND_DELAY, Math.max(0, Number.isFinite(seconds) ? seconds : 0));
+  }
+
+  // The phone's sound delay (click out to sound back in): the saved measurement, or a rough
+  // guess from what the browser reports.
+  function soundDelayFrom({ saved, outputLatency, baseLatency }) {
+    if (saved != null) return saneDelay(saved);
+    return saneDelay((outputLatency || 0) + (baseLatency || 0) + 0.02);
+  }
+
+  // Many phones report a much too small output delay (one measured 125 ms round trip but
+  // reported 24 ms output). The measured round trip is speaker delay + mic delay; the mic
+  // part is usually short, so the screen is shifted by at least the round trip minus a
+  // typical mic delay. If that overshoots a little, playing along with the screen comes out
+  // slightly late, still well inside the on-time window.
+  const TYPICAL_MIC_DELAY = 0.03;
+
+  // The AudioContext time of the sound you hear right now, for the screen. The context clock
+  // (currentTime) runs ahead of what you hear by the output delay, so a count or highlight
+  // drawn from it would change when the phone sends a click, not when you hear it, and
+  // playing along with the screen would come out early.
+  //   currentTime, outputLatency, baseLatency: from the AudioContext
+  //   stamp: ctx.getOutputTimestamp() (or null), perfNow: performance.now() when read
+  //   measuredDelay: the round-trip delay measured for this session (or null)
+  function heardTimeFrom({ currentTime, outputLatency, baseLatency, stamp, perfNow, measuredDelay }) {
+    const minimumShift = measuredDelay ? saneDelay(measuredDelay - TYPICAL_MIC_DELAY) : 0;
+    const fallback = currentTime - Math.max(saneDelay(outputLatency || baseLatency || 0), minimumShift);
+    if (!stamp || !(stamp.contextTime > 0 && stamp.performanceTime > 0)) return fallback;
+    const heard = stamp.contextTime + (perfNow - stamp.performanceTime) / 1000;
+    // Sound can't be heard before it is made, and a delay over 0.5 s means a stale timestamp.
+    if (heard > currentTime || heard < currentTime - 0.5) return fallback;
+    return Math.min(heard, currentTime - minimumShift);
+  }
+
+  // Where the metronome drill is at time `time` (heard time for the screen): a count-in of
+  // `countIn` beats from t0, then `rounds` chords of `beats` beats each.
+  // Returns { beat (since t0, fractional), inCountIn, countLeft (count-in beats still to come,
+  // at least 1, while inCountIn), slot (chord index, may be < 0 or >= rounds), beatInBar }.
+  function metroPosition({ time, t0, beatDur, countIn, beats }) {
+    const beat = (time - t0) / beatDur;
+    const inCountIn = beat < countIn;
+    const slot = Math.floor((beat - countIn) / beats);
+    const beatInBar = inCountIn
+      ? Math.floor(Math.max(0, beat)) % beats
+      : Math.floor(beat - countIn) % beats;
+    // Before the first click is heard the count stays at the count-in length (not one more).
+    const countLeft = inCountIn ? Math.min(countIn, Math.max(1, Math.ceil(countIn - beat))) : 0;
+    return { beat, inCountIn, countLeft, slot, beatInBar };
+  }
+
+  // The chord slot a sound analysed at `time` belongs to, allowing for `lag` (sound delay plus
+  // analysis), or -1 during the count-in or after the last chord.
+  function metroSlotOfSound({ time, lag, t0, beatDur, countIn, beats, rounds }) {
+    const beat = (time - lag - t0) / beatDur - countIn;
+    if (beat < 0) return -1;
+    const slot = Math.floor(beat / beats);
+    return slot < rounds ? slot : -1;
+  }
+
+  // How many chord slots are over at `time` (their sound analysed too, see metroSlotOfSound):
+  // a slot still without a clean chord then counts as missed.
+  function metroSlotsOver({ time, lag, t0, beatDur, countIn, beats, rounds }) {
+    const beat = (time - lag - t0) / beatDur - countIn;
+    return Math.max(0, Math.min(rounds, Math.floor(beat / beats)));
+  }
+
+  // What the strumming screen shows at heard time `time`: the count-in beats still to come
+  // (countLeft > 0 before the first slot at `start`), else the slot whose time has come (it
+  // lights up exactly when its click is heard) and its bar (0-based, kept inside the session).
+  // countIn: count-in beats, the most the count shows before the first click is heard.
+  function strumScreen({ time, start, beat, eighth, bars, countIn = Infinity }) {
+    if (time < start) return { countLeft: Math.min(countIn, Math.max(1, Math.ceil((start - time) / beat))), slot: -1, bar: 0 };
+    const slot = Math.floor((time - start) / eighth);
+    return { countLeft: 0, slot, bar: Math.min(bars - 1, Math.max(0, Math.floor(slot / SLOTS_PER_BAR))) };
+  }
+
+  // The sound delay from the count-in clicks: the mean of the clicks within `agree` seconds of
+  // their median, if at least `minHeard` agree; else null (not trusted). Delays outside
+  // 0..MAX_SOUND_DELAY (or null: the click wasn't found) are left out.
+  const CLICK_AGREE = 0.03;
+  const CLICK_MIN_HEARD = 2;
+  function clickDelayFrom(delays) {
+    const usable = delays.filter(d => d != null && d >= 0 && d <= MAX_SOUND_DELAY);
+    if (!usable.length) return null;
+    const typical = median(usable);
+    const agreeing = usable.filter(d => Math.abs(d - typical) <= CLICK_AGREE);
+    if (agreeing.length < CLICK_MIN_HEARD) return null;
+    return agreeing.reduce((sum, d) => sum + d, 0) / agreeing.length;
+  }
+
+  // The timing check: strums on 8 clicks, each `offset` seconds after its click (null = not
+  // heard). Returns { ok, heard, latency, uneven } or { ok: false, reason: 'few' | 'odd' }.
+  const CALIB_MIN_STRUMS = 5;  // strums needed for a usable timing check
+  const CALIB_UNEVEN = 0.06;   // median deviation (s) above which the check was uneven
+  function calibrationResult(offsets) {
+    const heard = offsets.filter(offset => offset != null);
+    if (heard.length < CALIB_MIN_STRUMS) return { ok: false, reason: 'few', heard: heard.length };
+    const latency = median(heard);
+    if (latency < -0.05 || latency > MAX_SOUND_DELAY) return { ok: false, reason: 'odd', heard: heard.length };
+    const spread = median(heard.map(offset => Math.abs(offset - latency)));
+    return { ok: true, heard: heard.length, latency: Math.max(0, latency), uneven: spread > CALIB_UNEVEN };
+  }
+
+  // ======================================================================
   // Exports
   // ======================================================================
 
   const api = {
     median, upperMedian, joinWithAnd, STROKE_NAMES, changeWeight, pickNextChord,
     DAILY_GOAL_MINUTES, dayString, shiftDay, currentStreak, bestStreak, countPlayedMinute,
+    saneDelay, soundDelayFrom, heardTimeFrom, TYPICAL_MIC_DELAY, metroPosition, metroSlotOfSound,
+    metroSlotsOver, strumScreen, clickDelayFrom, calibrationResult,
     MAX_SOUND_DELAY, STRUM_MISS_GRACE, strumRefractory, judgeStrums,
     createOnsetDetector, findToneStart, SLOTS_PER_BAR, COUNT_LABELS, onTimeWindow, classifyOffset, strumCoach,
     createLevelTracker, createStrumJudge, SETTLE_MS, STRING_RING_DB, bandPeakDb, localFloorDb, stringProminences,

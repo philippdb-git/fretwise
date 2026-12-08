@@ -1043,41 +1043,24 @@
   // Phones play a click and hear the guitar with a delay (speaker + microphone, often
   // 100–250 ms). The strumming tab measures it from its count-in clicks and saves it.
 
-  // A delay the browser reports, limited to 0..MAX_SOUND_DELAY. Phones can report nonsense
-  // (a metronome count-in once showed "Get ready… 286" after a strumming session, which an
-  // output delay of minutes would explain), and a bad value must never freeze the screen.
-  const saneDelay = seconds => clamp(Number.isFinite(seconds) ? seconds : 0, 0, Music.MAX_SOUND_DELAY);
-
-  // The last measured delay, or a rough guess from what the browser reports.
+  // The saved measurement, or a guess from what the browser reports (see Music.soundDelayFrom).
   function soundDelay() {
-    if (state.prefs.strumLatency != null) return saneDelay(state.prefs.strumLatency);
     const ctx = Engine.ctx;
-    return saneDelay((ctx.outputLatency || 0) + (ctx.baseLatency || 0) + 0.02);
+    return Music.soundDelayFrom({ saved: state.prefs.strumLatency, outputLatency: ctx.outputLatency, baseLatency: ctx.baseLatency });
   }
 
-  // Many phones report a much too small output delay (one measured 125 ms round trip but
-  // reported 24 ms output). The measured round trip is speaker delay + mic delay; the mic
-  // part is usually short, so the screen is shifted by at least the round trip minus a
-  // typical mic delay. If that overshoots a little, playing along with the screen comes out
-  // slightly late, still well inside the on-time window.
-  const TYPICAL_MIC_DELAY = 0.03;
-
-  // The AudioContext time of the sound you hear right now, for the screen. The context clock
-  // (currentTime) runs ahead of what you hear by the output delay, so a count or highlight
-  // drawn from it would change when the phone sends a click, not when you hear it, and
-  // playing along with the screen would come out early. measuredDelay: the round-trip delay
-  // measured for this session (or null).
+  // The AudioContext time of the sound you hear right now, for the screen (see
+  // Music.heardTimeFrom). measuredDelay: the delay measured for this session (or null).
   function heardTime(measuredDelay) {
     const ctx = Engine.ctx;
-    const minimumShift = measuredDelay ? saneDelay(measuredDelay - TYPICAL_MIC_DELAY) : 0;
-    const fallback = ctx.currentTime - Math.max(saneDelay(ctx.outputLatency || ctx.baseLatency || 0), minimumShift);
-    if (!ctx.getOutputTimestamp) return fallback;
-    const stamp = ctx.getOutputTimestamp();
-    if (!(stamp.contextTime > 0 && stamp.performanceTime > 0)) return fallback;
-    const heard = stamp.contextTime + (performance.now() - stamp.performanceTime) / 1000;
-    // Sound can't be heard before it is made, and a delay over 0.5 s means a stale timestamp.
-    if (heard > ctx.currentTime || heard < ctx.currentTime - 0.5) return fallback;
-    return Math.min(heard, ctx.currentTime - minimumShift);
+    return Music.heardTimeFrom({
+      currentTime: ctx.currentTime,
+      outputLatency: ctx.outputLatency,
+      baseLatency: ctx.baseLatency,
+      stamp: ctx.getOutputTimestamp ? ctx.getOutputTimestamp() : null,
+      perfNow: performance.now(),
+      measuredDelay,
+    });
   }
 
   // Seconds the chord analysis trails the sound reaching the mic (the FFT window); the
@@ -1273,17 +1256,12 @@
 
     function draw() {
       if (!run) return;
-      const now = heardTime(run.soundDelay); // the screen follows the clicks you hear
-      const beat = (now - run.t0) / run.beatDur; // beats since the first beat (fractional)
-      const inCountIn = beat < run.countIn;
-      const slot = Math.floor((beat - run.countIn) / run.beats);
-      let beatInBar;
-      if (inCountIn) beatInBar = Math.floor(Math.max(0, beat)) % run.beats;
-      else beatInBar = Math.floor(beat - run.countIn) % run.beats;
+      // The screen follows the clicks you hear.
+      const { beat, inCountIn, countLeft, slot, beatInBar } = Music.metroPosition({ ...run, time: heardTime(run.soundDelay) });
       const chordAt = s => run.order[clamp(s, 0, run.rounds - 1)];
 
       if (inCountIn) {
-        byId('mProgress').textContent = `Get ready… ${Math.max(1, Math.ceil(run.countIn - beat))}`;
+        byId('mProgress').textContent = `Get ready… ${countLeft}`;
         byId('mNow').textContent = chordAt(0);
         byId('mNext').textContent = chordAt(1);
         if (!run.countInShown) {
@@ -1305,9 +1283,9 @@
       [...byId('mBeatDots').children].forEach((dot, i) => dot.classList.toggle('on', beat >= 0 && i === beatInBar));
 
       // Mark misses once a slot (plus the delay until its sound is analysed) is over.
-      const beatHeard = (Engine.ctx.currentTime - run.lag - run.t0) / run.beatDur - run.countIn;
-      for (let s = 0; s < run.rounds; s++) {
-        if (run.results[s] === null && beatHeard >= (s + 1) * run.beats) {
+      const over = Music.metroSlotsOver({ ...run, time: Engine.ctx.currentTime });
+      for (let s = 0; s < over; s++) {
+        if (run.results[s] === null) {
           run.results[s] = false;
           run.resEls[s].classList.add('miss');
         }
@@ -1323,10 +1301,8 @@
     function onFrame(frame) {
       if (!run || currentTab !== 'drills') return;
       // Which slot this sound belongs to, allowing for the sound delay and the analysis.
-      const beat = (frame.time - run.lag - run.t0) / run.beatDur - run.countIn;
-      if (beat < 0) return;
-      const slot = Math.floor(beat / run.beats);
-      if (slot >= run.rounds || run.results[slot] !== null) return;
+      const slot = Music.metroSlotOfSound({ ...run, time: frame.time });
+      if (slot < 0 || run.results[slot] !== null) return;
       if (slot !== run.judgeSlot) {
         run.judgeSlot = slot;
         run.judge.reset();
@@ -1602,11 +1578,7 @@
     const COUNT_IN_BEATS = 4;
     const CALIB_BPM = 60;
     const CALIB_CLICKS = 8;             // clicks to strum on during the timing check
-    const CALIB_MIN_STRUMS = 5;         // strums needed for a usable timing check
-    const CALIB_UNEVEN = 0.06;          // median deviation (s) above which the check was uneven
     const METER_DOTS = 8;               // recent strums shown on the timing meter
-    const CLICK_AGREE = 0.03;           // count-in click delays within this of the median agree
-    const CLICK_MIN_HEARD = 2;          // agreeing count-in clicks needed to trust the measurement
     const RING_SECONDS = 2;             // recent microphone audio kept for finding the clicks
     const GLYPH = { D: '↓', U: '↑', '-': '·' };
     const SLOT_NOTES = { ontime: '✓', early: 'early', late: 'late', miss: '?', extra: 'extra' };
@@ -1780,14 +1752,14 @@
       const now = Engine.ctx.currentTime; // for judging: strums are timed on this clock
       const heard = heardTime(run.kind === 'calib' ? state.prefs.strumLatency : run.latency); // for the screen
       if (run.capture && run.capture.screenLead.length < 3000) run.capture.screenLead.push(+(now - heard).toFixed(4));
-      if (heard < run.start) {
-        const left = Math.max(1, Math.ceil((run.start - heard) / run.beat));
-        byId('sgProgress').textContent = `Get ready… ${left}`;
+      const screen = Music.strumScreen({ ...run, countIn: COUNT_IN_BEATS, time: heard });
+      if (screen.countLeft) {
+        byId('sgProgress').textContent = `Get ready… ${screen.countLeft}`;
       } else if (run.kind === 'calib') {
         const click = Math.min(CALIB_CLICKS, Math.floor((heard - run.start) / run.beat) + 1);
         byId('sgProgress').textContent = `Strum on the click: ${click} of ${CALIB_CLICKS}`;
       } else {
-        drawPlay(now, heard);
+        drawPlay(now, screen);
       }
       if (now >= run.end + 0.6) {
         finish();
@@ -1796,12 +1768,12 @@
       run.raf = requestAnimationFrame(draw);
     }
 
-    function drawPlay(now, heard) {
+    function drawPlay(now, screen) {
       // The slot whose time has come: it lights up exactly when its click is heard, so you can
       // strum as it lights up. (Lighting up the nearest slot instead made it change half an
       // eighth note early, and strumming with the screen came out about 100 ms early.)
-      const slotNow = Math.floor((heard - run.start) / run.eighth);
-      const bar = clamp(Math.floor(slotNow / SLOTS), 0, run.bars - 1);
+      const slotNow = screen.slot;
+      const bar = screen.bar;
       byId('sgProgress').textContent = `Bar ${bar + 1} of ${run.bars}`;
 
       judgeAll(now);
@@ -2011,12 +1983,9 @@
 
     // Uses the count-in measurement if enough clicks were heard and agree with each other.
     function useClickDelays() {
-      const delays = run.countInClicks.map(click => click.delay).filter(d => d != null && d >= 0 && d <= Music.MAX_SOUND_DELAY);
-      if (!delays.length) return;
-      const typical = Music.median(delays);
-      const agreeing = delays.filter(d => Math.abs(d - typical) <= CLICK_AGREE);
-      if (agreeing.length < CLICK_MIN_HEARD) return;
-      run.latency = agreeing.reduce((sum, d) => sum + d, 0) / agreeing.length;
+      const delay = Music.clickDelayFrom(run.countInClicks.map(click => click.delay));
+      if (delay == null) return;
+      run.latency = delay;
       run.latencyFrom = 'clicks';
       state.prefs.strumLatency = run.latency;
       save();
@@ -2063,27 +2032,21 @@
     }
 
     function finishCalib(finished) {
-      const offsets = finished.calibOffsets.filter(offset => offset != null);
+      const result = Music.calibrationResult(finished.calibOffsets);
       let line;
-      let ok = false;
-      if (offsets.length < CALIB_MIN_STRUMS) {
-        line = `Only ${offsets.length} of ${CALIB_CLICKS} strums were heard. Strum a bit louder, one strum per click, and try again.`;
+      if (result.reason === 'few') {
+        line = `Only ${result.heard} of ${CALIB_CLICKS} strums were heard. Strum a bit louder, one strum per click, and try again.`;
+      } else if (result.reason === 'odd') {
+        line = 'That didn\'t look like one strum per click. Try again, strumming right on each click.';
       } else {
-        const latency = Music.median(offsets);
-        const spread = Music.median(offsets.map(offset => Math.abs(offset - latency)));
-        if (latency < -0.05 || latency > Music.MAX_SOUND_DELAY) {
-          line = 'That didn\'t look like one strum per click. Try again, strumming right on each click.';
-        } else {
-          ok = true;
-          state.prefs.strumLatency = Math.max(0, latency);
-          save();
-          line = `Your phone's sound delay is about ${Math.round(state.prefs.strumLatency * 1000)} ms. ` +
-            'The app takes it off every strum.';
-          if (spread > CALIB_UNEVEN) line += ' Your strums were a bit uneven, so you may want to check again.';
-        }
+        state.prefs.strumLatency = result.latency;
+        save();
+        line = `Your phone's sound delay is about ${Math.round(result.latency * 1000)} ms. ` +
+          'The app takes it off every strum.';
+        if (result.uneven) line += ' Your strums were a bit uneven, so you may want to check again.';
       }
       byId('sgCalibLine').textContent = line;
-      byId('sgCalibGo').hidden = !ok;
+      byId('sgCalibGo').hidden = !result.ok;
       panel('calibDone');
     }
 
