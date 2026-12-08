@@ -221,8 +221,29 @@
 
   <!-- PROGRESS -->
   <section id="view-progress" class="view" data-view="progress" hidden>
+    <div class="card streak-card">
+      <div class="streak-top">
+        <div class="streak">
+          <div class="streak-count"><span class="streak-flame" aria-hidden="true">🔥</span><span id="sStreak">0</span></div>
+          <div class="streak-unit" id="sStreakUnit">days in a row</div>
+          <div class="streak-best" id="sBestStreak"></div>
+        </div>
+        <div class="goal" role="img" aria-labelledby="sGoalLine">
+          <svg viewBox="0 0 100 100" class="goal-svg" aria-hidden="true">
+            <circle cx="50" cy="50" r="42" class="goal-track"/>
+            <circle cx="50" cy="50" r="42" class="goal-ring" id="sGoalRing"/>
+          </svg>
+          <div class="goal-text"><span id="sGoalMinutes">0</span><small id="sGoalOf">of 10 min</small></div>
+        </div>
+      </div>
+      <p class="streak-line" id="sStreakLine"></p>
+      <p class="goal-line" id="sGoalLine"></p>
+      <div class="goal-pick">
+        <span class="fine">Daily goal (minutes you actually play):</span>
+        <div class="chips" id="sGoalChips"></div>
+      </div>
+    </div>
     <div class="stats">
-      <div class="stat card"><span id="sStreak">0</span><small>day streak</small></div>
       <div class="stat card"><span id="sDays">0</span><small>practice days</small></div>
       <div class="stat card"><span id="sClean">0</span><small>clean chords</small></div>
     </div>

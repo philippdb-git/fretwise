@@ -36,11 +36,14 @@
     metro: {},    // metronome bests: '<chords> @ <bpm>' -> {score, of, at}
     strum: {},    // strumming bests: '<pattern> @ <bpm>' -> {score (% on time), at}
     recent: [],   // latest sessions: [{at, text}], newest first
+    played: {},   // minutes played per day: 'YYYY-MM-DD' -> minutes (a strum was heard in them)
+    lastPlayedMinute: 0, // the last minute counted (minutes since 1970), so none counts twice
     prefs: {
       practice: ['C', 'G', 'D', 'Em', 'Am'], shuffle: true,
       metroSeq: ['G', 'C', 'D'], bpm: 60, beats: 4, rounds: 16,
       pairA: 'C', pairB: 'G', sens: 5, autoSens: true, showDetail: false,
       strumPattern: 'D-D-D-D-', strumBpm: 60, strumBars: 8,
+      dailyGoal: 10, // minutes played per day
       strumLatency: null, // last measured speaker + mic delay in seconds, from the count-in
                           // clicks or the timing check (null = never measured)
     },
@@ -93,6 +96,42 @@
       date.setDate(date.getDate() - 1);
     }
     return count;
+  }
+
+  // Longest run of consecutive practice days ever.
+  function bestStreak() {
+    const days = [...new Set(state.days)].sort();
+    let best = 0, run = 0, previous = null;
+    days.forEach(day => {
+      const [y, m, d] = day.split('-').map(Number);
+      const dayBefore = dayStr(new Date(y, m - 1, d - 1));
+      run = previous === dayBefore ? run + 1 : 1;
+      best = Math.max(best, run);
+      previous = day;
+    });
+    return best;
+  }
+
+  // ---- minutes played (for the daily goal)
+  // A minute counts when a real strum was heard in it: a strum judged in chord practice or
+  // a drill, or a strum in the strumming tab. Time with the app just open doesn't count.
+  const GOAL_CHOICES = [5, 10, 15, 20];
+
+  function playedToday() {
+    return state.played[dayStr(new Date())] || 0;
+  }
+
+  function notePlaying() {
+    const minute = Math.floor(Date.now() / 60000);
+    if (minute === state.lastPlayedMinute) return;
+    state.lastPlayedMinute = minute;
+    const today = dayStr(new Date());
+    state.played[today] = (state.played[today] || 0) + 1;
+    markDay();
+    save();
+    if (state.played[today] === state.prefs.dailyGoal) {
+      toast(`Daily goal done: ${state.prefs.dailyGoal} minutes played today!`, 4000);
+    }
   }
 
   function addRecent(text) {
@@ -511,7 +550,10 @@
     const REAL_STRUM_OVER_GATE = 4; // about 12 dB
 
     function recordFinishedStrum() {
-      if (lastResult && strumPeak >= strumGate * REAL_STRUM_OVER_GATE) recordStrum(lastChord, lastResult);
+      if (lastResult && strumPeak >= strumGate * REAL_STRUM_OVER_GATE) {
+        recordStrum(lastChord, lastResult);
+        notePlaying();
+      }
       lastResult = null;
     }
 
@@ -1852,6 +1894,7 @@
         // the last of which is at endTime.
         const time = endTime - (run.detector.samplesFed - onset.sample) / sampleRate;
         if (run.capture) run.capture.onsets.push({ time, db: onset.db, rise: onset.rise, weak: onset.weak });
+        notePlaying();
         if (run.kind === 'calib') {
           onCalibStrum(time);
           return;
@@ -2450,8 +2493,41 @@
     });
   }
 
+  // ---- streak and daily goal card
+  const GOAL_RING_LENGTH = 2 * Math.PI * 42; // circumference of the ring (r = 42 in the SVG)
+
+  function renderStreakCard() {
+    const days = streak();
+    const practicedToday = state.days.includes(dayStr(new Date()));
+    byId('sStreak').textContent = days;
+    byId('sStreakUnit').textContent = days === 1 ? 'day in a row' : 'days in a row';
+    const best = Math.max(bestStreak(), days);
+    byId('sBestStreak').textContent = best > days ? `Best: ${best} days` : (days > 1 ? 'Your best streak!' : '');
+    let line;
+    if (practicedToday) line = days > 1 ? 'Done for today: the streak goes on.' : 'Streak started: play again tomorrow.';
+    else if (days > 0) line = `Play today to keep your ${days}-day streak.`;
+    else line = 'Play today to start a streak.';
+    byId('sStreakLine').textContent = line;
+
+    const goal = state.prefs.dailyGoal;
+    const minutes = playedToday();
+    const done = minutes >= goal;
+    const ring = byId('sGoalRing');
+    ring.style.strokeDasharray = `${GOAL_RING_LENGTH * Math.min(1, minutes / goal)} ${GOAL_RING_LENGTH}`;
+    ring.classList.toggle('done', done);
+    byId('sGoalMinutes').textContent = minutes;
+    byId('sGoalOf').textContent = `of ${goal} min`;
+    byId('sGoalLine').textContent = done ? 'Daily goal done!' : `${goal - minutes} min to go today`;
+    byId('sGoalLine').classList.toggle('good', done);
+    chips(byId('sGoalChips'), GOAL_CHOICES, value => value === goal, value => {
+      state.prefs.dailyGoal = value;
+      save();
+      renderStreakCard();
+    }, value => `${value} min`);
+  }
+
   tabHandlers.progress = () => {
-    byId('sStreak').textContent = streak();
+    renderStreakCard();
     byId('sDays').textContent = state.days.length;
     byId('sClean').textContent = state.clean;
 

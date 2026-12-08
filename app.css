@@ -478,7 +478,51 @@ select {
 .stat-tip { margin-top: 2px; }
 
 /* ---------------------------------------------------------------- progress and settings */
-.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+
+/* Streak and daily goal: the streak in the accent orange, the goal ring orange while
+   filling and blue (good) once the goal is reached. */
+.streak-card { display: flex; flex-direction: column; gap: 6px; }
+.streak-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.streak-count {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 3rem;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.streak-flame { font-size: 2.2rem; }
+.streak-unit { font-weight: 700; margin-top: 4px; }
+.streak-best { color: var(--muted); font-size: .85rem; font-weight: 600; min-height: 1.2em; }
+.goal { position: relative; width: 104px; height: 104px; flex: none; }
+.goal-svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.goal-track, .goal-ring { fill: none; stroke-width: 10; }
+.goal-track { stroke: var(--line); }
+.goal-ring {
+  stroke: var(--accent);
+  stroke-linecap: round;
+  stroke-dasharray: 0 264;
+  transition: stroke-dasharray .4s ease;
+}
+.goal-ring.done { stroke: var(--good); }
+.goal-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  line-height: 1.1;
+}
+.goal-text span { font-size: 1.7rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.goal-text small { color: var(--muted); font-size: .72rem; font-weight: 600; }
+.streak-line, .goal-line { margin: 0; font-weight: 600; }
+.goal-line { color: var(--muted); }
+.goal-line.good { color: var(--good); }
+.goal-pick { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
 .stat {
   display: flex;
   flex-direction: column;
@@ -806,3 +850,7 @@ button.slot { min-height: 72px; }
 .st-text { font-size: .8rem; font-weight: 650; color: var(--muted); white-space: nowrap; text-align: right; }
 .st-text.bad { color: var(--bad); }
 .st-head .st-axis { display: flex; justify-content: space-between; font-size: .7rem; font-weight: 650; color: var(--muted); }
+
+/* The four daily-goal choices fit on one line on a phone. */
+.goal-pick .chips { flex-wrap: nowrap; gap: 6px; }
+.goal-pick .chip { flex: 1; min-width: 0; padding-left: 4px; padding-right: 4px; }
