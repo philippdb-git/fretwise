@@ -145,6 +145,20 @@ h3 { font-size: 1rem; margin: 0 0 8px; }
 
 /* ---------------------------------------------------------------- chips and toggles */
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+/* Chord pickers: one collapsible group per course module. */
+.chord-groups { display: flex; flex-direction: column; gap: 6px; }
+.chord-group { border: 1px solid var(--line); border-radius: 12px; padding: 0 10px; }
+.chord-group > summary {
+  cursor: pointer; list-style: none; padding: 10px 0; font-weight: 700; font-size: .95rem;
+  display: flex; align-items: center; gap: 8px;
+}
+.chord-group > summary::-webkit-details-marker { display: none; }
+.chord-group > summary::before {
+  content: '▸'; color: var(--muted); font-size: .85rem; width: 1em; transition: transform .15s;
+}
+.chord-group[open] > summary::before { transform: rotate(90deg); }
+.chord-group-count { margin-left: auto; font-size: .8rem; font-weight: 600; color: var(--accent); }
+.chord-group > .chips { padding-bottom: 10px; }
 .chip {
   min-width: 52px; min-height: 44px; padding: 0 12px;
   border-radius: 10px; border: 1px solid var(--line); background: var(--surface);

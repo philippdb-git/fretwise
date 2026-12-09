@@ -70,39 +70,139 @@
     '7': [0, 4, 7, 10],
     maj7: [0, 4, 7, 11],
     m7: [0, 3, 7, 10],
+    sus2: [0, 2, 7],
+    sus4: [0, 5, 7],
+    '7sus4': [0, 5, 7, 10],
+    add9: [0, 2, 4, 7],
+    add11: [0, 4, 5, 7],
+    '69': [0, 2, 4, 7, 9],
+    '5': [0, 7],
   };
 
-  // The chords the app teaches.
-  // root: pitch class (0 = C). frets: low E -> high e, -1 = don't play.
-  // fingers: 0 = open/none, 1 = index ... 4 = little finger.
-  const CHORDS = [
-    { key: 'C', root: 0, type: 'maj', frets: [-1, 3, 2, 0, 1, 0], fingers: [0, 3, 2, 0, 1, 0] },
-    { key: 'G', root: 7, type: 'maj', frets: [3, 2, 0, 0, 0, 3], fingers: [2, 1, 0, 0, 0, 3] },
-    { key: 'D', root: 2, type: 'maj', frets: [-1, -1, 0, 2, 3, 2], fingers: [0, 0, 0, 1, 3, 2] },
-    { key: 'A', root: 9, type: 'maj', frets: [-1, 0, 2, 2, 2, 0], fingers: [0, 0, 1, 2, 3, 0] },
-    { key: 'E', root: 4, type: 'maj', frets: [0, 2, 2, 1, 0, 0], fingers: [0, 2, 3, 1, 0, 0] },
-    { key: 'Am', root: 9, type: 'min', frets: [-1, 0, 2, 2, 1, 0], fingers: [0, 0, 2, 3, 1, 0] },
-    { key: 'Em', root: 4, type: 'min', frets: [0, 2, 2, 0, 0, 0], fingers: [0, 2, 3, 0, 0, 0] },
-    { key: 'Dm', root: 2, type: 'min', frets: [-1, -1, 0, 2, 3, 1], fingers: [0, 0, 0, 2, 3, 1] },
-    { key: 'A7', root: 9, type: '7', frets: [-1, 0, 2, 0, 2, 0], fingers: [0, 0, 2, 0, 3, 0] },
-    { key: 'B7', root: 11, type: '7', frets: [-1, 2, 1, 2, 0, 2], fingers: [0, 2, 1, 3, 0, 4] },
-    { key: 'C7', root: 0, type: '7', frets: [-1, 3, 2, 3, 1, 0], fingers: [0, 3, 2, 4, 1, 0] },
-    { key: 'D7', root: 2, type: '7', frets: [-1, -1, 0, 2, 1, 2], fingers: [0, 0, 0, 2, 1, 3] },
-    { key: 'E7', root: 4, type: '7', frets: [0, 2, 0, 1, 0, 0], fingers: [0, 2, 0, 1, 0, 0] },
-    { key: 'G7', root: 7, type: '7', frets: [3, 2, 0, 0, 0, 1], fingers: [3, 2, 0, 0, 0, 1] },
-    { key: 'Fmaj7', root: 5, type: 'maj7', frets: [-1, -1, 3, 2, 1, 0], fingers: [0, 0, 3, 2, 1, 0] },
-    { key: 'F', root: 5, type: 'maj', frets: [-1, -1, 3, 2, 1, 1], fingers: [0, 0, 3, 2, 1, 1], note: 'Small F: index finger covers the top two strings' },
+  // The chords the app teaches, in groups that follow JustinGuitar's Beginner Course.
+  //   key: unique id (saved in settings and scores); name: chord name shown; chip: short text
+  //     for the pickers when it differs from the name (another grip of the same chord)
+  //   root: pitch class (0 = C); type: see INTERVALS
+  //   frets: low E -> high e, -1 = muted / not played; fingers: 0 = none, 1 = index ...
+  //     4 = little finger, 'T' = thumb over the neck
+  //   barre: { fret, from, to } one finger across strings `from`..`to` (string indices)
+  //   baseFret: first fret shown in the diagram, for shapes high up the neck
+  //   mutes: how each muted string is kept quiet, for the hints: { string: { by: 'lean',
+  //     finger } | { by: 'thumb' } | { by: 'flat' } }. Muted strings not listed simply
+  //     aren't strummed.
+  //   slash: true for slash chords (the lowest played note is the bass)
+  //   note: a tip shown with the chord
+  const CHORD_GROUPS = [
+    { id: 'grade1', name: 'Grade 1' },
+    { id: 'stuck34', name: 'Stuck 3&4 (Module 8)' },
+    { id: 'f', name: 'F and cheats (Module 9)' },
+    { id: 'easy', name: 'Easier grips (Module 10)' },
+    { id: 'sus', name: 'Sus chords (Module 11)' },
+    { id: 'power', name: 'Power chords (Module 12)' },
+    { id: 'sevenths', name: '7ths, second grips (Module 13)' },
+    { id: 'slash', name: 'Slash chords (Module 14)' },
   ];
+  const T = 'T'; // thumb
+  const CHORDS = [
+    // Grade 1
+    { key: 'C', group: 'grade1', root: 0, type: 'maj', frets: [-1, 3, 2, 0, 1, 0], fingers: [0, 3, 2, 0, 1, 0] },
+    { key: 'G', group: 'grade1', root: 7, type: 'maj', frets: [3, 2, 0, 0, 0, 3], fingers: [2, 1, 0, 0, 0, 3] },
+    { key: 'D', group: 'grade1', root: 2, type: 'maj', frets: [-1, -1, 0, 2, 3, 2], fingers: [0, 0, 0, 1, 3, 2] },
+    { key: 'A', group: 'grade1', root: 9, type: 'maj', frets: [-1, 0, 2, 2, 2, 0], fingers: [0, 0, 1, 2, 3, 0] },
+    { key: 'E', group: 'grade1', root: 4, type: 'maj', frets: [0, 2, 2, 1, 0, 0], fingers: [0, 2, 3, 1, 0, 0] },
+    { key: 'Am', group: 'grade1', root: 9, type: 'min', frets: [-1, 0, 2, 2, 1, 0], fingers: [0, 0, 2, 3, 1, 0] },
+    { key: 'Em', group: 'grade1', root: 4, type: 'min', frets: [0, 2, 2, 0, 0, 0], fingers: [0, 2, 3, 0, 0, 0] },
+    { key: 'Dm', group: 'grade1', root: 2, type: 'min', frets: [-1, -1, 0, 2, 3, 1], fingers: [0, 0, 0, 2, 3, 1] },
+    { key: 'A7', group: 'grade1', root: 9, type: '7', frets: [-1, 0, 2, 0, 2, 0], fingers: [0, 0, 2, 0, 3, 0] },
+    { key: 'B7', group: 'grade1', root: 11, type: '7', frets: [-1, 2, 1, 2, 0, 2], fingers: [0, 2, 1, 3, 0, 4] },
+    { key: 'C7', group: 'grade1', root: 0, type: '7', frets: [-1, 3, 2, 3, 1, 0], fingers: [0, 3, 2, 4, 1, 0] },
+    { key: 'D7', group: 'grade1', root: 2, type: '7', frets: [-1, -1, 0, 2, 1, 2], fingers: [0, 0, 0, 2, 1, 3] },
+    { key: 'E7', group: 'grade1', root: 4, type: '7', frets: [0, 2, 0, 1, 0, 0], fingers: [0, 2, 0, 1, 0, 0] },
+    { key: 'G7', group: 'grade1', root: 7, type: '7', frets: [3, 2, 0, 0, 0, 1], fingers: [3, 2, 0, 0, 0, 1] },
+    { key: 'Fmaj7', group: 'grade1', root: 5, type: 'maj7', frets: [-1, -1, 3, 2, 1, 0], fingers: [0, 0, 3, 2, 1, 0] },
+
+    // Stuck 3&4: fingers 3 and 4 stay on the B and high E strings at fret 3.
+    { key: 'G-big', name: 'G', chip: 'Big G', group: 'stuck34', root: 7, type: 'maj', frets: [3, 2, 0, 0, 3, 3], fingers: [2, 1, 0, 0, 3, 4], note: 'Big G: four fingers, 3 and 4 on the top two strings' },
+    { key: 'G5-rock', name: 'G5', chip: 'Rock G', group: 'stuck34', root: 7, type: '5', frets: [3, -1, 0, 0, 3, 3], fingers: [2, 0, 0, 0, 3, 4], mutes: { 1: { by: 'lean', finger: 2 } }, note: 'Rock G: finger 2 leans against the A string to mute it' },
+    { key: 'Cadd9', group: 'stuck34', root: 0, type: 'add9', frets: [-1, 3, 2, 0, 3, 3], fingers: [0, 2, 1, 0, 3, 4] },
+    { key: 'Dsus4', group: 'stuck34', root: 2, type: 'sus4', frets: [-1, -1, 0, 2, 3, 3], fingers: [0, 0, 0, 1, 3, 4] },
+    { key: 'A7sus4', chip: 'A7sus4 (open G)', group: 'stuck34', root: 9, type: '7sus4', frets: [-1, 0, 2, 0, 3, 3], fingers: [0, 0, 1, 0, 3, 4], note: 'With the open G string' },
+    { key: 'A7sus4-2', name: 'A7sus4', chip: 'A7sus4 (fretted G)', group: 'stuck34', root: 9, type: '7sus4', frets: [-1, 0, 2, 2, 3, 3], fingers: [0, 0, 1, 2, 3, 4], note: 'With the G string fretted' },
+    { key: 'Em7', group: 'stuck34', root: 4, type: 'm7', frets: [0, 2, 2, 0, 3, 3], fingers: [0, 1, 2, 0, 3, 4] },
+    { key: 'Dadd11/F#', group: 'stuck34', root: 2, type: 'add11', slash: true, frets: [2, -1, 0, 2, 3, 3], fingers: [1, 0, 0, 2, 3, 4], mutes: { 1: { by: 'lean', finger: 1 } }, note: 'Finger 1 on the low E string leans against the A string to mute it' },
+    { key: 'F6/9', group: 'stuck34', root: 5, type: '69', frets: [-1, -1, 3, 2, 3, 3], fingers: [0, 0, 2, 1, 3, 4] },
+
+    // F and cheats
+    { key: 'F', chip: 'Mini F', group: 'f', root: 5, type: 'maj', frets: [-1, -1, 3, 2, 1, 1], fingers: [0, 0, 3, 2, 1, 1], barre: { fret: 1, from: 4, to: 5 }, note: 'Mini F: finger 1 covers the top two strings' },
+    { key: 'Fmaj7/C', group: 'f', root: 5, type: 'maj7', slash: true, frets: [-1, 3, 3, 2, 1, 0], fingers: [0, 3, 4, 2, 1, 0] },
+    { key: 'F-barre', name: 'F', chip: 'F barre', group: 'f', root: 5, type: 'maj', frets: [1, 3, 3, 2, 1, 1], fingers: [1, 3, 4, 2, 1, 1], barre: { fret: 1, from: 0, to: 5 }, note: 'Full barre: finger 1 across all six strings' },
+    { key: 'G-fshape', name: 'G', chip: 'G (F shape, fret 3)', group: 'f', root: 7, type: 'maj', frets: [3, 5, 5, 4, 3, 3], fingers: [1, 3, 4, 2, 1, 1], barre: { fret: 3, from: 0, to: 5 }, note: 'The F barre shape moved up to fret 3' },
+    { key: 'A-fshape', name: 'A', chip: 'A (F shape, fret 5)', group: 'f', root: 9, type: 'maj', frets: [5, 7, 7, 6, 5, 5], fingers: [1, 3, 4, 2, 1, 1], barre: { fret: 5, from: 0, to: 5 }, baseFret: 5, note: 'The F barre shape moved up to fret 5' },
+
+    // Easier grips
+    { key: 'G-weak', name: 'G', chip: 'Weak Finger G', group: 'easy', root: 7, type: 'maj', frets: [3, -1, 0, 0, 0, 3], fingers: [3, 0, 0, 0, 0, 4], mutes: { 1: { by: 'lean', finger: 3 } }, note: 'Weak Finger G: finger 3 leans against the A string to mute it' },
+    { key: 'A-mini', name: 'A', chip: 'First-finger A', group: 'easy', root: 9, type: 'maj', frets: [-1, 0, 2, 2, 2, 0], fingers: [0, 0, 1, 1, 1, 0], barre: { fret: 2, from: 2, to: 4 }, note: 'Finger 1 lies across the D, G and B strings at fret 2' },
+
+    // Sus chords
+    { key: 'Dsus2', group: 'sus', root: 2, type: 'sus2', frets: [-1, -1, 0, 2, 3, 0], fingers: [0, 0, 0, 1, 3, 0] },
+    { key: 'Asus2', group: 'sus', root: 9, type: 'sus2', frets: [-1, 0, 2, 2, 0, 0], fingers: [0, 0, 1, 2, 0, 0] },
+    { key: 'Asus4', group: 'sus', root: 9, type: 'sus4', frets: [-1, 0, 2, 2, 3, 0], fingers: [0, 0, 1, 2, 4, 0] },
+    { key: 'Esus4', group: 'sus', root: 4, type: 'sus4', frets: [0, 2, 2, 2, 0, 0], fingers: [0, 2, 3, 4, 0, 0] },
+
+    // Power chords: root and fifth (2 notes), or with the octave on top (3 notes).
+    { key: 'E5', chip: 'E5 (2 notes)', group: 'power', root: 4, type: '5', frets: [0, 2, -1, -1, -1, -1], fingers: [0, 1, 0, 0, 0, 0] },
+    { key: 'E5-3', name: 'E5', chip: 'E5 (3 notes)', group: 'power', root: 4, type: '5', frets: [0, 2, 2, -1, -1, -1], fingers: [0, 1, 2, 0, 0, 0] },
+    { key: 'A5', chip: 'A5 (2 notes)', group: 'power', root: 9, type: '5', frets: [-1, 0, 2, -1, -1, -1], fingers: [0, 0, 1, 0, 0, 0] },
+    { key: 'A5-3', name: 'A5', chip: 'A5 (3 notes)', group: 'power', root: 9, type: '5', frets: [-1, 0, 2, 2, -1, -1], fingers: [0, 0, 1, 2, 0, 0] },
+    { key: 'D5', chip: 'D5 (2 notes)', group: 'power', root: 2, type: '5', frets: [-1, -1, 0, 2, -1, -1], fingers: [0, 0, 0, 1, 0, 0] },
+    { key: 'D5-3', name: 'D5', chip: 'D5 (3 notes)', group: 'power', root: 2, type: '5', frets: [-1, -1, 0, 2, 3, -1], fingers: [0, 0, 0, 1, 3, 0] },
+    { key: 'G5', chip: 'G5 (2 notes)', group: 'power', root: 7, type: '5', frets: [3, 5, -1, -1, -1, -1], fingers: [1, 3, 0, 0, 0, 0] },
+    { key: 'G5-3', name: 'G5', chip: 'G5 (3 notes)', group: 'power', root: 7, type: '5', frets: [3, 5, 5, -1, -1, -1], fingers: [1, 3, 4, 0, 0, 0] },
+    { key: 'C5', chip: 'C5 (2 notes)', group: 'power', root: 0, type: '5', frets: [-1, 3, 5, -1, -1, -1], fingers: [0, 1, 3, 0, 0, 0] },
+    { key: 'C5-3', name: 'C5', chip: 'C5 (3 notes)', group: 'power', root: 0, type: '5', frets: [-1, 3, 5, 5, -1, -1], fingers: [0, 1, 3, 4, 0, 0] },
+    { key: 'F5', chip: 'F5 (2 notes)', group: 'power', root: 5, type: '5', frets: [1, 3, -1, -1, -1, -1], fingers: [1, 3, 0, 0, 0, 0] },
+    { key: 'F5-3', name: 'F5', chip: 'F5 (3 notes)', group: 'power', root: 5, type: '5', frets: [1, 3, 3, -1, -1, -1], fingers: [1, 3, 4, 0, 0, 0] },
+
+    // 7ths, second grips
+    { key: 'E7-2', name: 'E7', chip: 'E7 (4 fingers)', group: 'sevenths', root: 4, type: '7', frets: [0, 2, 2, 1, 3, 0], fingers: [0, 2, 3, 1, 4, 0], note: 'E7 with finger 4 on the B string' },
+    { key: 'A7-mini', name: 'A7', chip: 'A7 (mini barre)', group: 'sevenths', root: 9, type: '7', frets: [-1, 0, 2, 2, 2, 3], fingers: [0, 0, 1, 1, 1, 4], barre: { fret: 2, from: 2, to: 4 }, note: 'First-finger A with finger 4 on the high E string' },
+
+    // Slash chords: the lowest note is the bass, every lower string stays silent.
+    { key: 'G/B', group: 'slash', root: 7, type: 'maj', slash: true, frets: [-1, 2, 0, 0, 3, 3], fingers: [0, 1, 0, 0, 3, 4], mutes: { 0: { by: 'lean', finger: 1 } } },
+    { key: 'D/F#', group: 'slash', root: 2, type: 'maj', slash: true, frets: [2, -1, 0, 2, 3, 2], fingers: [T, 0, 0, 1, 3, 2], mutes: { 1: { by: 'thumb' } } },
+    { key: 'G/F#', group: 'slash', root: 7, type: 'maj7', slash: true, frets: [2, -1, 0, 0, 3, 3], fingers: [T, 0, 0, 0, 3, 4], mutes: { 1: { by: 'thumb' } } },
+    { key: 'C/G', group: 'slash', root: 0, type: 'maj', slash: true, frets: [3, 3, 2, 0, 1, 0], fingers: [4, 3, 2, 0, 1, 0] },
+    { key: 'C/E', group: 'slash', root: 0, type: 'maj', slash: true, frets: [0, 3, 2, 0, 1, 0], fingers: [0, 3, 2, 0, 1, 0] },
+    { key: 'C/B', group: 'slash', root: 0, type: 'maj7', slash: true, frets: [-1, 2, 2, 0, 1, 0], fingers: [0, 2, 3, 0, 1, 0] },
+    { key: 'A/E', group: 'slash', root: 9, type: 'maj', slash: true, frets: [0, 0, 2, 2, 2, 0], fingers: [0, 0, 1, 2, 3, 0] },
+    { key: 'D/A', group: 'slash', root: 2, type: 'maj', slash: true, frets: [-1, 0, 0, 2, 3, 2], fingers: [0, 0, 0, 1, 3, 2] },
+    { key: 'F/A', group: 'slash', root: 5, type: 'maj', slash: true, frets: [-1, 0, 3, 2, 1, 1], fingers: [0, 0, 3, 2, 1, 1], barre: { fret: 1, from: 4, to: 5 } },
+  ];
+  // Defaults: the name is the key, the chip is the name, no muting info.
+  CHORDS.forEach(chord => {
+    chord.name = chord.name || chord.key;
+    chord.chip = chord.chip || chord.name;
+    chord.mutes = chord.mutes || {};
+  });
   const CHORD_BY_KEY = Object.fromEntries(CHORDS.map(chord => [chord.key, chord]));
 
   // Chord name suffix per type, e.g. root A + 'min' -> "Am".
-  const SUFFIX = { maj: '', min: 'm', '7': '7', maj7: 'maj7', m7: 'm7' };
+  const SUFFIX = { maj: '', min: 'm', '7': '7', maj7: 'maj7', m7: 'm7', sus2: 'sus2', sus4: 'sus4', '7sus4': '7sus4', add9: 'add9', add11: 'add11', '69': '6/9', '5': '5' };
+
+  // The name the chord detector uses for a chord's notes (root + type), e.g. "G" for Big G
+  // and for G/B: grips with the same notes sound alike, the per-string checks tell them apart.
+  function soundName(chord) {
+    return NOTE_NAMES[chord.root] + SUFFIX[chord.type];
+  }
 
   // Every chord the detector can "hear", so a wrong chord loses to the right name.
   // One entry per root (12) and chord type: { name, tones: [pitch classes] }.
+  // Power chords (root and fifth only) are left out: a major or minor chord with a quiet
+  // third would otherwise "sound like" a power chord and be rejected. Played as a power
+  // chord instead of the full chord, the strings check notices the missing strings.
   const LIBRARY = [];
   for (let rootPc = 0; rootPc < 12; rootPc++) {
-    for (const type of Object.keys(INTERVALS)) {
+    for (const type of Object.keys(INTERVALS).filter(type => type !== '5')) {
       LIBRARY.push({
         name: NOTE_NAMES[rootPc] + SUFFIX[type],
         tones: INTERVALS[type].map(interval => (rootPc + interval) % 12),
@@ -296,6 +396,22 @@
     return values.length ? values[Math.floor(values.length / 2)] : -Infinity;
   }
 
+  // Like localFloorDb, but the quieter of the two sides: a played note next to the pitch
+  // (on one side) doesn't raise the floor. Used for muted strings, where the checked pitch
+  // sits between played notes.
+  function quieterSideFloorDb(db, sampleRate, fftSize, freq) {
+    const binHz = sampleRate / fftSize;
+    const sides = [[-2.5, -1], [1, 2.5]].map(([from, to]) => {
+      const values = [];
+      const lo = Math.floor(freq * Math.pow(2, from / 12) / binHz);
+      const hi = Math.ceil(freq * Math.pow(2, to / 12) / binHz);
+      for (let i = Math.max(1, lo); i <= hi && i < db.length; i++) values.push(db[i]);
+      values.sort((x, y) => x - y);
+      return values.length ? values[Math.floor(values.length / 2)] : Infinity;
+    });
+    return Math.min(...sides);
+  }
+
   // How far (dB) the pitch at freq stands out above the nearby spectrum.
   function prominenceAt(db, sampleRate, fftSize, freq) {
     return bandPeakDb(db, sampleRate, fftSize, freq) - localFloorDb(db, sampleRate, fftSize, freq);
@@ -336,6 +452,118 @@
     return results;
   }
 
+  // Muted strings (x) that must stay silent, and how the app checks them.
+  // - A muted string is checked at its open note, unless that note (in any octave) is in the
+  //   chord: then its ringing can't be told apart from the chord (the low E in C, the A string
+  //   in Fmaj7), so it isn't checked.
+  // - In slash chords the strings below the bass are checked at the open note and frets 1–4
+  //   (any note below the bass is wrong, even a chord tone), up to 2 semitones below the bass.
+  // - A note counts as sounding only when two of its first three harmonics stand out (the
+  //   second strongest decides), or its one checkable harmonic above 150 Hz does. Phone mics hear little of the low fundamentals, and the
+  //   guitar body resonates around 100 Hz, so one pitch alone isn't trusted (tuned on the
+  //   real recordings: a D chord's unplayed low E reached 21 dB at G#2 from the body alone).
+  //   Only harmonics that no played note or overtone comes close to (CHECK_CLEARANCE) are
+  //   used; a note with fewer than two such harmonics can't be checked.
+  // Returns { checks: [{ string, label, notes: [{ midi, pitches }], belowBass, below, above }],
+  //   unchecked: [labels] }. below/above: below the lowest / above the highest played string.
+  const BASS_CHECK_FRETS = 4;
+  const CHECK_HARMONICS = [1, 2, 3];
+  // A checked pitch must be this far from every played note and its harmonics 2–12: at least
+  // 1.1 semitones, and at least 15 Hz (about 5 FFT bins, the width of a peak at low pitches).
+  // Above 1 kHz the played notes' overtones are too dense to tell anything apart.
+  const CHECK_CLEARANCE = { semitones: 1.1, hz: 15 };
+  const CHECK_PLAYED_HARMONICS = 12;
+  const CHECK_MAX_HZ = 1000;
+  // A note with only one clear harmonic is checked only if that harmonic is above this
+  // (the body resonance and weak phone bass make single low pitches unreliable).
+  const CHECK_SINGLE_MIN_HZ = 150;
+  function mutedStringChecks(chord) {
+    const playedMidis = chordNotesMidi(chord);
+    const playedPcs = new Set(playedMidis.map(pitchClass));
+    const bassString = chord.frets.findIndex(fret => fret >= 0);
+    const topString = 5 - [...chord.frets].reverse().findIndex(fret => fret >= 0);
+    const lowest = Math.min(...playedMidis);
+    const playedFreqs = [];
+    playedMidis.forEach(midi => {
+      for (let h = 1; h <= CHECK_PLAYED_HARMONICS; h++) playedFreqs.push(midiToFreq(midi) * h);
+    });
+    const clear = midi => {
+      const freq = midiToFreq(midi);
+      const near = playedFreqs.some(other => Math.abs(freq - other) < CHECK_CLEARANCE.hz
+        || Math.abs(12 * Math.log2(freq / other)) < CHECK_CLEARANCE.semitones);
+      // The floor is measured 1–2.5 semitones either side (the quieter side counts): with
+      // played sound on both sides there is no clean floor.
+      const sideBusy = (from, to) => playedFreqs.some(other => {
+        const semitones = 12 * Math.log2(other / freq);
+        return semitones >= from && semitones <= to;
+      });
+      return freq <= CHECK_MAX_HZ && !near && !(sideBusy(-2.5, -1) && sideBusy(1, 2.5));
+    };
+    // The note with its clear harmonics, or null if it can't be checked: it needs two clear
+    // harmonics, or one well above the body resonance.
+    const checkable = midi => {
+      const pitches = CHECK_HARMONICS.map(h => midi + 12 * Math.log2(h)).filter(clear);
+      if (pitches.length >= 2) return { midi, pitches };
+      if (pitches.length === 1 && midiToFreq(pitches[0]) >= CHECK_SINGLE_MIN_HZ) return { midi, pitches };
+      return null;
+    };
+
+    const checks = [];
+    const unchecked = [];
+    chord.frets.forEach((fret, string) => {
+      if (fret >= 0) return;
+      const open = STRINGS[string].midi;
+      const place = { below: string < bassString, above: string > topString };
+      const belowBass = Boolean(chord.slash) && string < bassString;
+      const candidates = [];
+      if (belowBass) {
+        for (let f = 0; f <= BASS_CHECK_FRETS; f++) if (open + f <= lowest - 2) candidates.push(open + f);
+      } else if (!playedPcs.has(pitchClass(open))) {
+        candidates.push(open);
+      }
+      const notes = candidates.map(checkable).filter(Boolean);
+      if (notes.length) checks.push({ string, label: STRING_LABELS[string], notes, belowBass, ...place });
+      else unchecked.push(STRING_LABELS[string]);
+    });
+    return { checks, unchecked };
+  }
+
+  // A ringing string is never far quieter than the chord: a checked pitch more than this
+  // far (dB) below the loudest played note is noise, however much it stands out locally.
+  const MUTED_MAX_BELOW_CHORD_DB = 35;
+
+  // How strongly each checked muted string sounds in one spectrum: per note the second
+  // strongest of its harmonics, and the strongest note. [{ string, prominence }]
+  function mutedProminences(spectrum, chord) {
+    const { db, sampleRate, fftSize } = spectrum;
+    const loudest = Math.max(...chordNotesMidi(chord).map(midi => bandPeakDb(db, sampleRate, fftSize, midiToFreq(midi))));
+    return mutedStringChecks(chord).checks.map(check => ({
+      string: check.string,
+      prominence: Math.max(...check.notes.map(note => {
+        const levels = note.pitches.map(midi => {
+          const freq = midiToFreq(midi);
+          const peak = bandPeakDb(db, sampleRate, fftSize, freq);
+          if (peak < loudest - MUTED_MAX_BELOW_CHORD_DB) return 0;
+          return peak - quieterSideFloorDb(db, sampleRate, fftSize, freq);
+        }).sort((a, b) => b - a);
+        return levels.length > 1 ? levels[1] : levels[0];
+      })),
+    }));
+  }
+
+  // The chord's tip, plus which muted strings can't be checked.
+  function chordNote(chord) {
+    const { unchecked } = mutedStringChecks(chord);
+    const parts = chord.note ? [chord.note] : [];
+    if (unchecked.length) {
+      const strings = joinWithAnd(unchecked.map(label => `the ${label} string`));
+      const verb = unchecked.length > 1 ? 'are' : 'is';
+      const tone = unchecked.length > 1 ? 'their notes are' : 'its note is';
+      parts.push(`The app can't hear whether ${strings} ${verb} muted here (${tone} in the chord).`);
+    }
+    return parts.join('. ').replace(/\.\./g, '.');
+  }
+
   // ======================================================================
   // 5. Chord matching
   // ======================================================================
@@ -347,8 +575,10 @@
   // Lenient check: is the target chord the best (or near-best) explanation?
   // With `spectrum` ({db, sampleRate, fftSize}) every open string is also required.
   function matchChord(chroma, chord, spectrum) {
-    const tones = chordTones(chord);
-    const score = cosine(chroma, tones);
+    // Against the chord's full notes, or only the notes the shape plays, whichever fits
+    // better: shapes that leave a note out (C7 without G, G/F# without B) aren't penalized.
+    const shapePcs = [...new Set(chordNotesMidi(chord).map(pitchClass))];
+    const score = Math.max(cosine(chroma, chordTones(chord)), cosine(chroma, shapePcs));
 
     let best = { name: null, score: -1 };
     for (const candidate of LIBRARY) {
@@ -357,8 +587,7 @@
     }
 
     // Only notes the shape actually contains can be "missing" (open C7 has no G).
-    const shapeTones = [...new Set(chordNotesMidi(chord).map(pitchClass))];
-    const missing = shapeTones
+    const missing = shapePcs
       .filter(tone => chroma[tone] < MISSING_NOTE_LEVEL)
       .map(tone => NOTE_NAMES[tone]);
 
@@ -487,6 +716,13 @@
   // mostly 0–15 dB. 13 dB is on the generous side on purpose: phone mics hear less bass than
   // the test mic, and rejecting a clean chord is worse than letting a slightly faulty one through.
   const STRING_RING_DB = 13;
+  // A muted string counts as ringing when its pitch stands out this far (median over the
+  // strum). Higher than STRING_RING_DB on purpose: a clean chord must never fail because of
+  // this check, so only a clearly ringing muted string counts. On the real recordings an
+  // unplayed low E in D stays at 0 dB (with MUTED_MAX_BELOW_CHORD_DB; up to 12 dB without);
+  // synthetic quiet strings stay under 14 dB. Provisional until there are real takes with a
+  // muted string ringing.
+  const MUTED_RING_DB = 16;
   // Each string needs this many body frames before its median is trusted.
   const MIN_BODY_FRAMES = 5;
   // The chord's notes must match for this long (ms, see createStrumJudge).
@@ -512,9 +748,12 @@
   // - Strings: every string of the shape, open or fretted, must
   //   ring at its exact pitch, judged by the median over the body of the strum (frames at
   //   least 30% as loud as the strum's peak), so one loud moment or one dip doesn't decide.
+  // - Muted strings: every checkable muted string (mutedStringChecks) must stay quiet.
   // frame: {loud, chroma, spectrum, rms, dt, sinceOnset, onsetId}
   // feed() returns null while there is nothing to judge (quiet, or still settling), else
-  //   { r: matchChord result, notesOk, strings, dead, enough, clean, bodyMs }.
+  //   { r: matchChord result, notesOk, strings, dead, muted, ringing, enough, clean, bodyMs }.
+  //   strings/dead: played strings and those that don't ring; muted/ringing: checked muted
+  //   strings and those that ring although they shouldn't.
   function createStrumJudge() {
     let holdMs = 0;          // how long the notes have (mostly) matched
     let lastOnset = -1;      // onsetId of the strum being judged
@@ -522,6 +761,7 @@
     let notesOk = false;     // notes matched for long enough at some point
     let peak = 0;            // loudest RMS of this strum so far
     let prominences = {};    // string index -> prominence samples (dB) from body frames
+    let mutedSamples = {};   // muted string index -> prominence samples (dB)
 
     const reset = () => {
       holdMs = 0;
@@ -529,7 +769,17 @@
       notesOk = false;
       peak = 0;
       prominences = {};
+      mutedSamples = {};
     };
+
+    function summarizeMuted(chord) {
+      const { checks } = mutedStringChecks(chord);
+      return checks.filter(check => mutedSamples[check.string]).map(check => {
+        const samples = mutedSamples[check.string];
+        const med = upperMedian(samples);
+        return { ...check, fret: -1, mute: chord.mutes[check.string] || null, median: med, frames: samples.length, ringing: med >= MUTED_RING_DB };
+      });
+    }
 
     function summarizeStrings(chord) {
       return Object.entries(prominences).map(([stringKey, samples]) => {
@@ -567,13 +817,18 @@
           stringProminences(frame.spectrum, chord).forEach(p => {
             (prominences[p.string] = prominences[p.string] || []).push(p.prominence);
           });
+          mutedProminences(frame.spectrum, chord).forEach(p => {
+            (mutedSamples[p.string] = mutedSamples[p.string] || []).push(p.prominence);
+          });
         }
 
         const strings = summarizeStrings(chord);
+        const muted = summarizeMuted(chord);
         const enough = strings.length > 0 && strings.every(s => s.frames >= MIN_BODY_FRAMES);
         const dead = enough ? strings.filter(s => !s.ok) : [];
-        const stringsOk = enough && dead.length === 0;
-        return { r: match, notesOk, strings, dead, enough, clean: notesOk && stringsOk, bodyMs };
+        const ringing = enough ? muted.filter(s => s.ringing) : [];
+        const stringsOk = enough && dead.length === 0 && ringing.length === 0;
+        return { r: match, notesOk, strings, dead, muted, ringing, enough, clean: notesOk && stringsOk, bodyMs };
       },
     };
   }
@@ -1334,19 +1589,29 @@
   // 12. Hints: what to fix when a chord isn't clean (chord practice, one-minute changes)
   // ======================================================================
 
-  // From the notes heard (a matchChord result) while playing chordKey.
+  // From the notes heard (a matchChord result) while playing chordKey (a chord or its key).
   function noteHint(match, chordKey) {
+    const chord = typeof chordKey === 'string' ? CHORD_BY_KEY[chordKey] : chordKey;
+    const sound = chord ? soundName(chord) : chordKey;
     if (match.missing.length) return `Missing ${match.missing.join(' and ')}. Check that every string rings clearly.`;
-    if (match.heard && match.heard !== chordKey) return `Sounds like ${match.heard}. Check your finger positions.`;
+    if (match.heard && match.heard !== sound) return `Sounds like ${match.heard}. Check your finger positions.`;
     return 'Almost. Strum again and let it ring.';
   }
 
-  // Names the strings that don't ring ({label, fret} from createStrumJudge's `dead`), with
-  // what to do about each kind: fretted ones need pressing, open ones are being touched.
-  function stringHint(dead) {
+  // Names the strings that don't ring ({string, label, fret} from createStrumJudge's `dead`),
+  // with what to do about each kind: fretted ones need pressing, open ones are being touched,
+  // strings under a barre need the barre finger rolled onto its side (needs `chord`).
+  function stringHint(dead, chord) {
+    const barre = chord && chord.barre;
+    const underBarre = barre ? dead.filter(d => d.fret === barre.fret && d.string >= barre.from && d.string <= barre.to) : [];
     const open = dead.filter(d => d.fret === 0);
-    const fretted = dead.filter(d => d.fret > 0);
+    const fretted = dead.filter(d => d.fret > 0 && !underBarre.includes(d));
     const sentences = [];
+    if (underBarre.length) {
+      const names = joinWithAnd(underBarre.map(d => d.label));
+      const verb = underBarre.length > 1 ? 'don\'t' : 'doesn\'t';
+      sentences.push(`${names} ${verb} ring under the barre: roll finger 1 slightly onto its side and press it close to the fret.`);
+    }
     if (fretted.length) {
       const names = joinWithAnd(fretted.map(d => `${d.label} string (fret ${d.fret})`));
       const verb = fretted.length > 1 ? 'aren\'t' : 'isn\'t';
@@ -1360,6 +1625,42 @@
     }
     const text = sentences.join(' ');
     return text.charAt(0).toUpperCase() + text.slice(1);
+  }
+
+  // What to do about muted strings that ring (createStrumJudge's `ringing`), per kind of mute.
+  function muteHint(ringing, chord) {
+    const played = chord.frets.map((fret, string) => (fret >= 0 ? string : null)).filter(string => string !== null);
+    const bassLabel = STRING_LABELS[played[0]];
+    const sentences = ringing.map(r => {
+      const name = r.label === 'low E' || r.label === 'high E' ? `The ${r.label} string` : `The ${r.label} string`;
+      if (r.belowBass) {
+        const bassNote = NOTE_NAMES[pitchClass(STRINGS[played[0]].midi + chord.frets[played[0]])];
+        const fix = r.mute && r.mute.by === 'lean'
+          ? `start your strum from the ${bassLabel} string, or let finger ${r.mute.finger} lean lightly against the ${r.label} string`
+          : `start your strum from the ${bassLabel} string`;
+        return `${name} is ringing, but the bass should be ${bassNote} on the ${bassLabel} string: ${fix}.`;
+      }
+      const mute = r.mute;
+      if (mute && mute.by === 'lean') return `${name} is ringing. Let finger ${mute.finger} lean lightly against it to mute it.`;
+      if (mute && mute.by === 'thumb') return `${name} is ringing. Let your thumb touch it lightly to mute it.`;
+      if (mute && mute.by === 'flat') return `${name} is ringing. Lay finger 1 a little flatter so it touches the string.`;
+      if (r.below) return `${name} is ringing. Start your strum from the ${bassLabel} string.`;
+      if (r.above) {
+        const topLabel = STRING_LABELS[played[played.length - 1]];
+        return `${name} is ringing. Stop your strum after the ${topLabel} string, or let finger 1 lie lightly across the strings you don't play.`;
+      }
+      return `${name} is ringing. Let a fretting finger lean lightly against it to mute it.`;
+    });
+    return sentences.join(' ');
+  }
+
+  // The one hint for a judged strum's string problems, or null if there are none. A muted
+  // string that rings comes first: it is a sure sign, and its sound next to a played string
+  // can make that string look quiet (the open A next to Rock G's low G).
+  function stringsHint(result, chord) {
+    if (result.ringing && result.ringing.length) return muteHint(result.ringing, chord);
+    if (result.dead && result.dead.length) return stringHint(result.dead, chord);
+    return null;
   }
 
   // Measures the phone's sound delay from the count-in clicks it plays (metronome drill and
@@ -1563,7 +1864,8 @@
     DAILY_GOAL_MINUTES, dayString, shiftDay, currentStreak, bestStreak, countPlayedMinute,
     saneDelay, soundDelayFrom, heardTimeFrom, TYPICAL_MIC_DELAY, metroPosition, metroSlotOfSound,
     metroSlotsOver, strumScreen, clickDelayFrom, calibrationResult, noteHint, stringHint, drillTiming,
-    createClickListener,
+    createClickListener, CHORD_GROUPS, soundName, mutedStringChecks, mutedProminences, chordNote,
+    MUTED_RING_DB, muteHint, stringsHint,
     MAX_SOUND_DELAY, STRUM_MISS_GRACE, strumRefractory, judgeStrums,
     createOnsetDetector, findToneStart, SLOTS_PER_BAR, COUNT_LABELS, onTimeWindow, classifyOffset, strumCoach,
     createLevelTracker, createStrumJudge, SETTLE_MS, STRING_RING_DB, bandPeakDb, localFloorDb, stringProminences,

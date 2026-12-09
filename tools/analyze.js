@@ -140,6 +140,7 @@ function analyze(file) {
     notes = last.notesOk ? 'notes OK' : `notes: heard ${last.r.heard} missing [${last.r.missing}]`;
     open = last.enough
       ? `dead [${last.dead.map(d => d.label + ' ' + d.median.toFixed(0) + 'dB').join(', ')}]`
+        + (last.muted && last.muted.length ? ` muted [${last.muted.map(m => `${m.label} ${m.median.toFixed(0)}dB${m.ringing ? ' RINGS' : ''}`).join(', ')}]` : '')
       : 'strings: not enough frames';
   }
 

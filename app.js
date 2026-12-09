@@ -436,11 +436,20 @@
     const right = left + stringGap * 5;
     const bottom = top + fretCount * fretGap;
     const stringX = string => left + string * stringGap;
+    // Shapes high up the neck start at baseFret: no nut, a fret number instead ("5fr").
+    const baseFret = chord.baseFret || 1;
+    const fretY = fret => top + (fret - baseFret + 0.5) * fretGap; // middle of a fret space
 
-    const parts = [`<svg viewBox="0 0 ${width} ${height}" xmlns="${SVGNS}" role="img" aria-label="${chord.key} chord diagram">`];
+    const parts = [`<svg viewBox="0 0 ${width} ${height}" xmlns="${SVGNS}" role="img" aria-label="${chord.chip || chord.key} chord diagram">`];
 
-    // Nut and frets.
-    parts.push(`<rect x="${left}" y="${top - 4}" width="${stringGap * 5}" height="5" rx="1.5" fill="var(--ink)"/>`);
+    // Nut (or the fret number) and frets.
+    if (baseFret === 1) {
+      parts.push(`<rect x="${left}" y="${top - 4}" width="${stringGap * 5}" height="5" rx="1.5" fill="var(--ink)"/>`);
+    } else {
+      parts.push(`<line x1="${left}" x2="${right}" y1="${top}" y2="${top}" stroke="var(--line)" stroke-width="1.6"/>`);
+      // Above the box, left of the low E string (a barre would cover a label beside the fret).
+      parts.push(`<text x="${left - 12}" y="${top - 10}" text-anchor="start" font-size="11" font-weight="700" fill="var(--ink)">${baseFret}fr</text>`);
+    }
     for (let fret = 1; fret <= fretCount; fret++) {
       parts.push(`<line x1="${left}" x2="${right}" y1="${top + fret * fretGap}" y2="${top + fret * fretGap}" stroke="var(--line)" stroke-width="1.6"/>`);
     }
@@ -457,8 +466,15 @@
       }
     }
 
-    // Finger dots. The same finger on the same fret across several strings is a barre,
-    // drawn as one pill behind the dots.
+    // A barre (one finger across several strings) is one pill behind the dots.
+    if (chord.barre) {
+      const { fret, from, to } = chord.barre;
+      const y = fretY(fret);
+      parts.push(`<rect x="${stringX(from) - 8.5}" y="${y - 8.5}" width="${stringX(to) - stringX(from) + 17}" height="17" rx="8.5" fill="var(--accent)"/>`);
+    }
+
+    // Finger dots. The same finger on the same fret across several strings is also drawn as
+    // a barre.
     const groups = {}; // 'finger@fret' -> {fret, strings: [...]}
     chord.frets.forEach((fret, string) => {
       if (fret <= 0) return;
@@ -467,7 +483,7 @@
       groups[groupKey].strings.push(string);
     });
     Object.values(groups).forEach(({ fret, strings }) => {
-      const y = top + (fret - 0.5) * fretGap;
+      const y = fretY(fret);
       if (strings.length > 1) {
         const barreStart = stringX(Math.min(...strings));
         const barreEnd = stringX(Math.max(...strings));
@@ -507,6 +523,48 @@
   }
 
   const ALL_KEYS = Music.CHORDS.map(chord => chord.key);
+
+  // How a chord is named on screen: `name` for the big chord display ("G"), `chip` where
+  // grips must be told apart (lists, pickers, results: "Big G", "Rock G").
+  const chordName = key => (Music.CHORD_BY_KEY[key] || { name: key }).name;
+  const chordLabel = key => (Music.CHORD_BY_KEY[key] || { chip: key }).chip;
+  // A one-minute pair key ("C ⇄ G") with chip labels.
+  const pairLabel = pairKey => pairKey.split(' ⇄ ').map(chordLabel).join(' ⇄ ');
+
+  // Chord pickers: one collapsible group per course module. Grade 1 starts open, and so does
+  // every group with a chosen chord; groups opened or closed by hand stay that way.
+  const openGroups = {}; // container id -> Set of open group ids
+  function chordChips(container, isOn, onTap) {
+    const open = openGroups[container.id] || (openGroups[container.id] = new Set(
+      Music.CHORD_GROUPS.filter(group => group.id === 'grade1'
+        || Music.CHORDS.some(chord => chord.group === group.id && isOn(chord.key))).map(group => group.id)));
+    container.innerHTML = '';
+    container.classList.add('chord-groups');
+    Music.CHORD_GROUPS.forEach(group => {
+      const keys = Music.CHORDS.filter(chord => chord.group === group.id).map(chord => chord.key);
+      const details = document.createElement('details');
+      details.className = 'chord-group';
+      details.open = open.has(group.id);
+      details.addEventListener('toggle', () => {
+        if (details.open) open.add(group.id);
+        else open.delete(group.id);
+      });
+      const summary = document.createElement('summary');
+      const chosen = keys.filter(isOn).length;
+      summary.textContent = group.name;
+      if (chosen) {
+        const count = document.createElement('span');
+        count.className = 'chord-group-count';
+        count.textContent = `${chosen} chosen`;
+        summary.appendChild(count);
+      }
+      const row = document.createElement('div');
+      row.className = 'chips';
+      chips(row, keys, isOn, onTap, chordLabel);
+      details.append(summary, row);
+      container.appendChild(details);
+    });
+  }
 
   // Per-strum chord judging lives in music.js so the offline tests run the same code.
   // Each finished strum is also recorded for the weak-spot statistics (see recordStrum).
@@ -571,6 +629,8 @@
     if (!realAttempt) return;
     let deadMask = 0;
     result.strings.forEach(s => { if (!s.ok) deadMask |= 1 << s.string; });
+    // A muted string's bit means it rang (muted strings have no "doesn't ring").
+    (result.muted || []).forEach(s => { if (s.ringing) deadMask |= 1 << s.string; });
     const history = state.strings[chord.key] || (state.strings[chord.key] = []);
     history.push(deadMask);
     if (history.length > STRUM_HISTORY) history.splice(0, history.length - STRUM_HISTORY);
@@ -585,7 +645,6 @@
       const chord = Music.CHORD_BY_KEY[key];
       if (!chord || history.length < MIN_STRUMS_SHOWN) return;
       chord.frets.forEach((fret, string) => {
-        if (fret < 0) return;
         const failed = history.filter(mask => mask & (1 << string)).length;
         const share = failed / history.length;
         if (share >= WEAK_SHARE) {
@@ -807,6 +866,10 @@
         });
         parts.push('strings: ' + perString.join(', ') + ` dB (needs ${Music.STRING_RING_DB})`);
       }
+      if (result.muted && result.muted.length) {
+        const perMuted = result.muted.map(m => `${m.label}(x) ${m.ringing ? '✗' : '✓'}${m.median.toFixed(0)}`);
+        parts.push('muted: ' + perMuted.join(', ') + ` dB (rings from ${Music.MUTED_RING_DB})`);
+      }
       el.textContent = parts.join(' · ');
     }
 
@@ -852,15 +915,16 @@
         if (result.clean || frame.onsetId === mutedStrum) return;
         // Note hints come from the body of the strum (not the fading tail).
         if (!result.r.ok && frame.rms >= peak * 0.3) {
-          const hint = Music.noteHint(result.r, chord.key);
+          const hint = Music.noteHint(result.r, chord);
           hints[hint] = (hints[hint] || 0) + 1;
         }
         // Give the strum a moment before complaining, and don't change the message too often.
         const now = performance.now();
         if (result.bodyMs > 350 && now - lastMsgAt > 400) {
           lastMsgAt = now;
-          if (result.dead.length) {
-            status(Music.stringHint(result.dead), 'warn');
+          const stringsHint = Music.stringsHint(result, chord);
+          if (stringsHint) {
+            status(stringsHint, 'warn');
           } else {
             const mostCommon = Object.entries(hints).sort((a, b) => b[1] - a[1])[0];
             if (mostCommon) status(mostCommon[0], 'warn');
@@ -885,7 +949,7 @@
 
     // ---- chord picker
     function renderPicker() {
-      chips(byId('pChips'), ALL_KEYS, key => state.prefs.practice.includes(key), toggleChord);
+      chordChips(byId('pChips'), key => state.prefs.practice.includes(key), toggleChord);
       byId('pShuffle').checked = state.prefs.shuffle;
     }
 
@@ -917,8 +981,9 @@
     // ---- showing a chord
     function show(key) {
       current = Music.CHORD_BY_KEY[key];
-      byId('pName').textContent = current.key;
-      byId('pNote').textContent = current.note || NBSP;
+      byId('pName').textContent = current.name;
+      const gripName = current.chip !== current.name && !(current.note || '').startsWith(current.chip) ? current.chip : '';
+      byId('pNote').textContent = [gripName, Music.chordNote(current)].filter(Boolean).join('. ') || NBSP;
       byId('pDiagram').innerHTML = diagram(current);
       view.setChord(current);
       locked = false;
@@ -961,7 +1026,7 @@
       save();
       markDay();
       byId('pCount').textContent = count;
-      view.status(`Clean ${current.key}!`, 'good');
+      view.status(`Clean ${current.chip}!`, 'good');
       restartFlash(document.querySelector('.practice'));
       nextTimer = setTimeout(next, 1100);
     }
@@ -1093,7 +1158,7 @@
 
       const name = document.createElement('span');
       name.className = 'stat-chord';
-      name.textContent = row.key;
+      name.textContent = chordLabel(row.key);
 
       const bar = document.createElement('span');
       bar.className = 'stat-bar';
@@ -1115,7 +1180,7 @@
     if (rows.length > 1 && score(weakest) < score(rows[rows.length - 1])) {
       const tip = document.createElement('p');
       tip.className = 'fine stat-tip';
-      tip.textContent = weakest.tip || `Practise ${weakest.key} next: it was your weakest chord in this drill.`;
+      tip.textContent = weakest.tip || `Practise ${chordLabel(weakest.key)} next: it was your weakest chord in this drill.`;
       el.appendChild(tip);
     }
   }
@@ -1124,7 +1189,7 @@
   function resultBox(container, key, className) {
     const box = document.createElement('div');
     box.className = className;
-    box.textContent = key;
+    box.textContent = chordLabel(key);
     container.appendChild(box);
     return box;
   }
@@ -1216,7 +1281,7 @@
 
     // ---- setup screen
     function renderSetup() {
-      chips(byId('mChips'), ALL_KEYS, key => state.prefs.metroSeq.includes(key), key => {
+      chordChips(byId('mChips'), key => state.prefs.metroSeq.includes(key), key => {
         const seq = state.prefs.metroSeq;
         if (seq.includes(key)) seq.splice(seq.indexOf(key), 1);
         else seq.push(key);
@@ -1350,19 +1415,19 @@
 
       if (inCountIn) {
         byId('mProgress').textContent = `Get ready… ${countLeft}`;
-        byId('mNow').textContent = chordAt(0);
-        byId('mNext').textContent = chordAt(1);
+        byId('mNow').textContent = chordName(chordAt(0));
+        byId('mNext').textContent = chordName(chordAt(1));
         if (!run.countInShown) {
           run.countInShown = true;
           byId('mNextDia').innerHTML = diagram(Music.CHORD_BY_KEY[chordAt(1)]);
         }
       } else if (slot < run.rounds) {
         byId('mProgress').textContent = `Change ${slot + 1} of ${run.rounds}`;
-        if (byId('mNow').textContent !== chordAt(slot) || run.shown !== slot) {
+        if (byId('mNow').textContent !== chordName(chordAt(slot)) || run.shown !== slot) {
           run.shown = slot;
-          byId('mNow').textContent = chordAt(slot);
+          byId('mNow').textContent = chordName(chordAt(slot));
           const nextKey = slot + 1 < run.rounds ? chordAt(slot + 1) : '–';
-          byId('mNext').textContent = nextKey;
+          byId('mNext').textContent = nextKey !== '–' ? chordName(nextKey) : nextKey;
           byId('mNextDia').innerHTML = nextKey !== '–' ? diagram(Music.CHORD_BY_KEY[nextKey]) : '';
         }
         run.resEls.forEach((el, i) => el.classList.toggle('cur', i === slot));
@@ -1571,20 +1636,20 @@
     // ---- setup screen
     function renderSetup() {
       // Picking the chord that is already the other one swaps the pair.
-      chips(byId('oChipsA'), ALL_KEYS, key => key === state.prefs.pairA, key => {
+      chordChips(byId('oChipsA'), key => key === state.prefs.pairA, key => {
         if (key === state.prefs.pairB) state.prefs.pairB = state.prefs.pairA;
         state.prefs.pairA = key;
         save();
         renderSetup();
       });
-      chips(byId('oChipsB'), ALL_KEYS, key => key === state.prefs.pairB, key => {
+      chordChips(byId('oChipsB'), key => key === state.prefs.pairB, key => {
         if (key === state.prefs.pairA) state.prefs.pairA = state.prefs.pairB;
         state.prefs.pairB = key;
         save();
         renderSetup();
       });
       const best = bestFor(state.prefs.pairA, state.prefs.pairB);
-      byId('oBestLine').textContent = best != null ? `Your best for ${state.prefs.pairA} and ${state.prefs.pairB}: ${best} changes` : NBSP;
+      byId('oBestLine').textContent = best != null ? `Your best for ${chordLabel(state.prefs.pairA)} and ${chordLabel(state.prefs.pairB)}: ${best} changes` : NBSP;
     }
 
     const panel = which => showPanel({ setup: 'oSetup', run: 'oRun', done: 'oDone' }, which);
@@ -1616,7 +1681,7 @@
     }
 
     function setChord(key) {
-      byId('oNow').textContent = key;
+      byId('oNow').textContent = chordName(key);
       byId('oDia').innerHTML = diagram(Music.CHORD_BY_KEY[key]);
       view.setChord(Music.CHORD_BY_KEY[key]);
     }
@@ -1625,7 +1690,7 @@
     // up blue and the hint line says so, then the next chord's prompt comes back.
     function showHit(key) {
       const badge = byId('oHit');
-      badge.textContent = `✓ ${key}`;
+      badge.textContent = `✓ ${chordName(key)}`;
       restartAnimation(badge, 'show');
       restartAnimation(byId('oRun'), 'hit');
       restartAnimation(byId('oCount'), 'bump');
@@ -1695,7 +1760,7 @@
       const isBest = prev == null || finished.count > prev;
       if (isBest) state.minute[pairKey] = { best: finished.count, at: Date.now() };
       recordMinuteDay(pairKey, finished.count);
-      addRecent(`One minute ${finished.a} ⇄ ${finished.b}: ${finished.count}`);
+      addRecent(`One minute ${chordLabel(finished.a)} ⇄ ${chordLabel(finished.b)}: ${finished.count}`);
       save();
       byId('oScore').textContent = finished.count;
 
@@ -1714,8 +1779,8 @@
         // Faster average switch = better; the count only breaks ties.
         score: c.avg != null ? -c.avg + c.ok * 0.01 : -Infinity,
         tip: c.avg != null
-          ? `Practise switching to ${c.key}: it took you longest.`
-          : `Practise switching to ${c.key}: it didn't come out clean yet.`,
+          ? `Practise switching to ${chordLabel(c.key)}: it took you longest.`
+          : `Practise switching to ${chordLabel(c.key)}: it didn't come out clean yet.`,
       })));
 
       byId('oDoneLine').textContent = doneLine(isBest, prev);
@@ -2408,7 +2473,7 @@
     head.className = 'mchart-head';
     const title = document.createElement('span');
     title.className = 'mchart-title';
-    title.textContent = pairKey;
+    title.textContent = pairLabel(pairKey);
     const summary = document.createElement('span');
     summary.className = 'mchart-summary';
     let summaryText = `latest ${latest} · best ${best}`;
@@ -2505,8 +2570,8 @@
       const empty = document.createElement('p');
       empty.className = 'fine';
       empty.textContent = tracked
-        ? 'No weak spots: every string rings in at least 85% of your recent strums.'
-        : `Play chords in Chord practice or the drills. After ${MIN_STRUMS_SHOWN} strums of a chord, strings that often don't ring show up here.`;
+        ? 'No weak spots: every string rings (and every muted string stays quiet) in at least 85% of your recent strums.'
+        : `Play chords in Chord practice or the drills. After ${MIN_STRUMS_SHOWN} strums of a chord, strings that often don't ring (or ring although they should be muted) show up here.`;
       container.appendChild(empty);
       return;
     }
@@ -2515,12 +2580,12 @@
       row.className = 'weak-row';
       const chord = document.createElement('span');
       chord.className = 'weak-chord';
-      chord.textContent = spot.chord;
+      chord.textContent = chordLabel(spot.chord);
       const what = document.createElement('span');
       what.className = 'weak-what';
-      what.textContent = spot.fret === 0
-        ? `Open ${spot.label} string doesn't ring`
-        : `${spot.label} string (fret ${spot.fret}) not pressed down well`;
+      if (spot.fret < 0) what.textContent = `${spot.label} string rings although it should be muted`;
+      else if (spot.fret === 0) what.textContent = `Open ${spot.label} string doesn't ring`;
+      else what.textContent = `${spot.label} string (fret ${spot.fret}) not pressed down well`;
       const bar = document.createElement('span');
       bar.className = 'weak-bar';
       const fill = document.createElement('span');
@@ -2632,6 +2697,7 @@
       Engine,
       Strum,
       Metro,
+      diagram,
       S: state,
       start: () => Engine.start(true),
       chord(key) {
