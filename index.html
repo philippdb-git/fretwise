@@ -109,12 +109,23 @@
           <div class="next"><div class="eyebrow">Next</div><div class="chord-name" id="mNext">–</div><div class="diagram small" id="mNextDia"></div></div>
         </div>
         <div class="beats" id="mBeatDots"></div>
+        <div class="sg-feedback" id="mFeedback" aria-live="polite">&nbsp;</div>
+        <div class="timing-meter" id="mMeter" aria-hidden="true">
+          <div class="tm-zone"></div><div class="tm-centre"></div>
+          <span class="tm-label early">early</span><span class="tm-label late">late</span>
+        </div>
         <div class="results" id="mResults"></div>
       </div>
       <div id="mDone" class="card done" hidden>
         <div class="eyebrow">Drill finished</div>
         <div class="big-stat"><span id="mScore">0</span><small>clean changes</small></div>
         <p id="mDoneLine" class="fine"></p>
+        <div class="coach" id="mTiming" hidden>
+          <div class="stats-head">Strum timing</div>
+          <p class="timing-line" id="mTimingLine"></p>
+          <p class="fine" id="mChangeLine"></p>
+          <ul class="coach-list" id="mCoach"></ul>
+        </div>
         <div class="chord-stats" id="mStats"></div>
         <div class="results" id="mDoneResults"></div>
         <button class="btn primary wide" id="mAgain" type="button">Again</button>

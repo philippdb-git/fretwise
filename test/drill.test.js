@@ -1,0 +1,159 @@
+// Metronome drill strum timing tests: node test/drill.test.js
+//
+// Music.createClickListener measures the phone's sound delay from the count-in clicks;
+// Music.drillTiming sums up the strum timing around the chord changes.
+const Music = require('../music.js');
+const { SR, pluck } = require('./signal.js');
+
+let fail = 0;
+function check(name, actual, expected) {
+  const ok = JSON.stringify(actual) === JSON.stringify(expected);
+  if (!ok) fail++;
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}` + (ok ? '' : `: got ${JSON.stringify(actual)}, expected ${JSON.stringify(expected)}`));
+}
+
+// ---------------------------------------------------------------- click listener
+console.log('Sound delay from the count-in clicks');
+// A metronome click as the phone's mic hears it: a short decaying tone.
+function clickInto(out, at, freq, amp) {
+  for (let i = 0; i < 0.04 * SR && at + i < out.length; i++) {
+    const t = i / SR;
+    const envelope = t < 0.002 ? t / 0.002 : Math.exp(-(t - 0.002) * 120);
+    out[at + i] += amp * envelope * Math.sin(2 * Math.PI * freq * t);
+  }
+}
+// The mic audio of a 4-click count-in (beat `beatDur`, clicks at 4000 then 3200 Hz) heard
+// `delay` s late, fed to a listener in 40 ms blocks. Returns every non-null feed() result.
+function countIn({ beatDur = 1, delay = 0.13, clicksHeard = [true, true, true, true], strumAt = null, amp = 0.05 }) {
+  const listener = Music.createClickListener(SR, beatDur);
+  const t0 = 0.4; // AudioContext time of the first click; audio starts at 0
+  const out = new Float32Array(Math.round((t0 + 5 * beatDur) * SR));
+  for (let i = 0; i < out.length; i++) out[i] = (Math.sin(i * 12.9898) * 43758.5453 % 1) * 0.001; // room noise
+  if (strumAt != null) {
+    const strum = pluck(Music.chordNotesMidi(Music.CHORD_BY_KEY.G).map(Music.midiToFreq), Math.round(0.8 * SR), 3);
+    const at = Math.round(strumAt * SR);
+    for (let i = 0; i < strum.length && at + i < out.length; i++) out[at + i] += strum[i] * 0.3;
+  }
+  for (let b = 0; b < 4; b++) {
+    const freq = b === 0 ? 4000 : 3200;
+    listener.add(t0 + b * beatDur, freq);
+    if (clicksHeard[b]) clickInto(out, Math.round((t0 + b * beatDur + delay) * SR), freq, amp);
+  }
+  const results = [];
+  const block = Math.round(0.04 * SR);
+  for (let pos = 0; pos < out.length; pos += block) {
+    const data = out.subarray(pos, pos + block);
+    const result = listener.feed(data, (pos + data.length) / SR);
+    if (result != null) results.push(result);
+  }
+  return { results, clicks: listener.clicks };
+}
+{
+  const { results, clicks } = countIn({ delay: 0.13 });
+  check('a 130 ms delay is measured (to 2 ms)', results.length === 1 && Math.abs(results[0] - 0.13) < 0.002, true);
+  check('every click was found', clicks.every(c => c.delay != null), true);
+}
+{
+  const fast = countIn({ beatDur: 0.4, delay: 0.16 });
+  check('at 150 BPM too (160 ms)', fast.results.length === 1 && Math.abs(fast.results[0] - 0.16) < 0.002, true);
+}
+check('one click drowned out: still measured', Math.abs(countIn({ clicksHeard: [true, false, true, true] }).results[0] - 0.13) < 0.002, true);
+check('only one click heard: not trusted', countIn({ clicksHeard: [false, false, true, false] }).results, []);
+check('headphones (no clicks heard): nothing measured', countIn({ clicksHeard: [false, false, false, false] }).results, []);
+check('a strum during the count-in does not spoil it', Math.abs((countIn({ strumAt: 1.5 }).results[0] || 0) - 0.13) < 0.002, true);
+
+// ---------------------------------------------------------------- drill timing summary
+console.log('\nStrum timing summary (60 BPM, 4 beats per chord, 16 chords)');
+const BEAT = 1, START = 10, LAT = 0.12;
+// A drill where offsetAt(chord, beat) gives each strum's offset (null = no strum).
+function drill(offsetAt, { beats = 4, rounds = 16, order } = {}) {
+  order = order || Array.from({ length: rounds }, (_, c) => ['G', 'C', 'D'][c % 3]);
+  const onsets = [];
+  for (let c = 0; c < rounds; c++) {
+    for (let b = 0; b < beats; b++) {
+      const offset = offsetAt(c, b);
+      if (offset != null) onsets.push(START + (c * beats + b) * BEAT + offset + LAT);
+    }
+  }
+  const judged = Music.judgeStrums({ onsets, expects: new Array(rounds * beats).fill('D'), start: START, eighth: BEAT, latency: LAT });
+  return Music.drillTiming({ slots: judged.slots, beats, order });
+}
+const texts = summary => summary.findings.map(f => f.text);
+const has = (summary, words) => texts(summary).some(text => text.includes(words));
+const jitter = (c, b) => (((c * 7 + b * 13) % 5) - 2) * 0.005; // ±10 ms, repeatable
+
+{
+  const steady = drill((c, b) => jitter(c, b));
+  check('steady: every strum on time', [steady.onTime, steady.total], [64, 64]);
+  check('steady: no findings', steady.findings, []);
+  check('steady: 15 changes (the first chord is no change)', steady.changes, 15);
+  check('steady: change and other strums on the beat', Math.abs(steady.changeOffset) < 0.011 && Math.abs(steady.otherOffset) < 0.011, true);
+}
+{
+  const late = drill((c, b) => (c > 0 && b === 0 ? 0.14 : 0) + jitter(c, b));
+  check('change strum 140 ms late: named', has(late, 'Your first strum after a change comes about 140 ms late (your other strums: on the beat)'), true);
+  check('...the tip is about moving early', late.findings[0].tip.startsWith('Start moving to the next chord'), true);
+  check('...and it is the first finding', late.findings[0].text.startsWith('Your first strum after a change'), true);
+  check('...counted late, not as extra strums', late.onTime, 64 - 15);
+}
+{
+  const veryLate = drill((c, b) => (c > 0 && b === 0 ? 0.3 : 0));
+  check('300 ms late still counts as late (nearest click)', [veryLate.missed, Math.round(veryLate.changeOffset * 1000)], [0, 300]);
+}
+{
+  const early = drill((c, b) => (c > 0 && b === 0 ? -0.1 : 0));
+  check('change strum early: rushing into the new chord', has(early, 'comes about 100 ms early'), true);
+  check('...tip: wait for the click', early.findings[0].tip.startsWith('Wait for the click'), true);
+}
+{
+  const firstOnly = drill((c, b) => (c === 0 && b === 0 ? 0.15 : 0));
+  check('a late very first strum is not a change problem', firstOnly.findings, []);
+}
+{
+  const skipped = drill((c, b) => (c > 0 && b === 0 && c <= 6 ? null : 0));
+  check('skipped change strums: counted', has(skipped, 'You skipped the first strum after the change in 6 of 15 changes'), true);
+  check('...with the keep-the-beat tip', skipped.findings.some(f => f.tip.includes('keeping the beat matters more')), true);
+  check('2 skipped: not mentioned', drill((c, b) => (c > 0 && b === 0 && c <= 2 ? null : 0)).findings, []);
+}
+{
+  const rushedLast = drill((c, b) => (b === 3 && c < 15 ? -0.09 : 0));
+  check('last strum before a change early: named', has(rushedLast, 'Your last strum before a change comes about 90 ms early'), true);
+  const droppedLast = drill((c, b) => (b === 3 && c < 6 ? null : 0));
+  check('last strum before a change left out: named', has(droppedLast, 'You left out the last strum before a change in 6 of 15 changes'), true);
+}
+{
+  const drag = drill(() => 0.07);
+  check('everything late: "you drag"', has(drag, 'Overall you drag: your strums come about 70 ms late'), true);
+  check('...not blamed on the changes', has(drag, 'first strum after a change'), false);
+  const rush = drill(() => -0.07);
+  check('everything early: "you rush"', has(rush, 'Overall you rush'), true);
+}
+{
+  // Irregular scatter of up to ±100 ms, the same everywhere in the bar.
+  const uneven = drill((c, b) => (((c * 37 + b * 17) % 9) - 4) * 0.025);
+  check('scattered timing: "varies a lot"', has(uneven, 'Your timing varies a lot'), true);
+}
+{
+  // Changes to C are slow (180 ms), the others 40 ms late.
+  const order = Array.from({ length: 16 }, (_, c) => ['G', 'C', 'D'][c % 3]);
+  const hard = drill((c, b) => (c > 0 && b === 0 ? (order[c] === 'C' ? 0.18 : 0.04) : 0), { order });
+  check('the hardest change is found', hard.hardest && [hard.hardest.from, hard.hardest.to, Math.round(hard.hardest.offset * 1000)], ['G', 'C', 180]);
+  check('no hardest change when all are alike', drill((c, b) => (c > 0 && b === 0 ? 0.1 : 0)).hardest, null);
+}
+{
+  const two = drill((c, b) => (c > 0 && b === 0 ? 0.12 : 0), { beats: 2, rounds: 16 });
+  check('2 beats per chord works too', has(two, 'first strum after a change comes about 120 ms late'), true);
+}
+{
+  const messy = drill((c, b) => {
+    if (b === 0 && c > 0 && c < 8) return null;
+    if (b === 3 && c < 8) return null;
+    return (b === 0 ? 0.15 : 0) + ((c + b) % 2 ? 0.06 : -0.06);
+  });
+  check('many problems: at most 3 findings', messy.findings.length, 3);
+  check('...each with a tip', messy.findings.every(f => f.text && f.tip), true);
+}
+check('nothing heard: no strums on time, all missed', (s => [s.onTime, s.missed])(drill(() => null)), [0, 64]);
+
+console.log(`\n${fail ? fail + ' failures' : 'all passed'}`);
+process.exit(fail ? 1 : 0);

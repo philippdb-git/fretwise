@@ -860,6 +860,7 @@ button.slot { min-height: 72px; }
 
 /* ---------------------------------------------------------------- strumming coach */
 .coach { display: flex; flex-direction: column; gap: 10px; text-align: left; }
+.timing-line { margin: 0; font-size: 1.15rem; font-weight: 700; }
 .coach-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .coach-list li {
   padding: 10px 12px;

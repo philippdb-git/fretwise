@@ -14,6 +14,7 @@
 //  10. Practice streak and minutes played per day (the Progress tab)
 //  11. Session timing: the phone's sound delay, drill and strumming screens
 //  12. Hints: what to fix when a chord isn't clean
+//  13. Strum timing in the metronome drill: summary and findings
 (function (root) {
   'use strict';
 
@@ -1361,6 +1362,198 @@
     return text.charAt(0).toUpperCase() + text.slice(1);
   }
 
+  // Measures the phone's sound delay from the count-in clicks it plays (metronome drill and
+  // strumming tab): keeps the last 2 s of mic audio and finds each click in it once the stretch
+  // after the click has arrived. The stretch ends before the next click, so delays up to almost
+  // one beat (at most MAX_SOUND_DELAY) work.
+  //   add(time, freq): a click played at AudioContext time `time`
+  //   feed(samples, endTime): new mic samples ending at endTime; returns the delay once, when the
+  //     last click was checked and enough clicks agree (clickDelayFrom), else null
+  //   clicks: [{time, freq, delay (s, or null if not heard), done}] (for debug recordings)
+  const CLICK_RING_SECONDS = 2;
+  function createClickListener(sampleRate, beatDur) {
+    const ring = new Float32Array(Math.round(CLICK_RING_SECONDS * sampleRate));
+    let count = 0;          // samples written so far
+    let endTime = 0;        // AudioContext time of the newest sample
+    let finished = false;
+    const clicks = [];
+    const listen = Math.min(MAX_SOUND_DELAY, beatDur - 0.03);
+
+    // Recent audio from time `from` to `to`, or null if it isn't all there.
+    function recall(from, to) {
+      const first = count - Math.round((endTime - from) * sampleRate);
+      const length = Math.round((to - from) * sampleRate);
+      if (first < Math.max(0, count - ring.length) || first + length > count) return null;
+      const out = new Float32Array(length);
+      for (let i = 0; i < length; i++) out[i] = ring[(first + i) % ring.length];
+      return out;
+    }
+
+    return {
+      clicks,
+      add(time, freq) {
+        clicks.push({ time, freq, delay: null, done: false });
+      },
+      feed(data, end) {
+        if (finished) return null;
+        for (let i = 0; i < data.length; i++) ring[(count + i) % ring.length] = data[i];
+        count += data.length;
+        endTime = end;
+        let checked = false;
+        clicks.forEach(click => {
+          if (click.done || endTime < click.time + listen) return;
+          click.done = true;
+          checked = true;
+          const from = click.time - 0.02;
+          const audio = recall(from, click.time + listen);
+          if (!audio) return;
+          const start = findToneStart(audio, sampleRate, click.freq);
+          if (start != null) click.delay = from + start / sampleRate - click.time;
+        });
+        if (!checked || !clicks.every(click => click.done)) return null;
+        finished = true;
+        return clickDelayFrom(clicks.map(click => click.delay));
+      },
+    };
+  }
+
+  // ======================================================================
+  // 13. Strum timing in the metronome drill: summary and findings
+  // ======================================================================
+  //
+  // The drill expects one down-strum on every click. Strums are judged like in the strumming
+  // tab (judgeStrums with one slot per click, so a strum belongs to the nearest click); this
+  // looks at where timing slips around the chord changes. Lenient like the coach: under 40 ms
+  // isn't mentioned.
+  //
+  // Input: slots (judgeStrums' slots, one per beat), beats (per chord),
+  // order (chord per slot). Output: { total, onTime, missed, changeOffset, otherOffset,
+  // changes, changeMissed, hardest: {from, to, offset} | null, findings: [{text, tip}] }.
+  // changeOffset/otherOffset: median offset of the first strum after a change / of the rest.
+
+  const DRILL_FLAG = 0.04;          // offsets beyond 40 ms are worth mentioning
+  const DRILL_MIN_HEARD = 3;        // strums needed in a group before judging it
+
+  function drillTiming({ slots, beats, order }) {
+    const heardResults = ['ontime', 'early', 'late'];
+    const strums = [];  // one per beat: {chord, beat (in the chord), result, offset}
+    slots.forEach((slot, k) => {
+      strums.push({ chord: Math.floor(k / beats), beat: k % beats, result: slot.result, offset: slot.offset });
+    });
+    const heard = list => list.filter(s => heardResults.includes(s.result));
+    const typical = list => (heard(list).length >= DRILL_MIN_HEARD ? median(heard(list).map(s => s.offset)) : null);
+    const rounds = order.length;
+
+    // The first strum after a change (not the very first chord), the last one before a change,
+    // and the rest.
+    const changeStrums = strums.filter(s => s.chord > 0 && s.beat === 0);
+    const lastStrums = strums.filter(s => s.chord < rounds - 1 && s.beat === beats - 1 && beats > 1);
+    const otherStrums = strums.filter(s => !(s.chord > 0 && s.beat === 0) && !lastStrums.includes(s));
+    const changeOffset = typical(changeStrums);
+    const lastOffset = typical(lastStrums);
+    const otherOffset = typical(otherStrums);
+    const allOffset = typical(strums);
+    const changeMissed = changeStrums.filter(s => s.result === 'miss').length;
+    const lastMissed = lastStrums.filter(s => s.result === 'miss').length;
+    const candidates = []; // {weight, text, tip}
+    const others = otherOffset == null ? '' : ` (your other strums: ${coachMs(otherOffset) < 10 ? 'on the beat' : `${coachMs(otherOffset)} ms ${earlyLate(otherOffset)}`})`;
+
+    // The change strum late or early, clearly more than the other strums.
+    let changeFinding = false;
+    if (changeOffset != null && Math.abs(changeOffset) >= DRILL_FLAG &&
+        (otherOffset == null || Math.abs(changeOffset - otherOffset) >= 0.03)) {
+      changeFinding = true;
+      const late = changeOffset > 0;
+      candidates.push({
+        weight: Math.abs(changeOffset) * heard(changeStrums).length * 1.2,
+        text: `Your first strum after a change comes about ${coachMs(changeOffset)} ms ${late ? 'late' : 'early'}${others}.`,
+        tip: late
+          ? 'Start moving to the next chord during the last beat: lift your fingers a little early, even if the last strum gets shorter.'
+          : 'Wait for the click before strumming the new chord, even when your fingers are ready early.',
+      });
+    }
+
+    // Skipping the strum on the "1" of the new chord.
+    if (changeMissed >= 3 && changeMissed >= changeStrums.length * 0.25) {
+      candidates.push({
+        weight: changeMissed * 0.25,
+        text: `You skipped the first strum after the change in ${changeMissed} of ${changeStrums.length} changes.`,
+        tip: 'Strum on the "1" even if not every finger is in place yet: keeping the beat matters more than a perfect chord at first.',
+      });
+    }
+
+    // The last strum before a change: rushed, or dropped to make time for the change.
+    if (lastOffset != null && lastOffset <= -DRILL_FLAG && (otherOffset == null || otherOffset - lastOffset >= 0.03)) {
+      candidates.push({
+        weight: Math.abs(lastOffset) * heard(lastStrums).length,
+        text: `Your last strum before a change comes about ${coachMs(lastOffset)} ms early.`,
+        tip: 'Play the last strum fully on its click, then change.',
+      });
+    }
+    if (lastMissed >= 3 && lastMissed >= lastStrums.length * 0.25) {
+      candidates.push({
+        weight: lastMissed * 0.2,
+        text: `You left out the last strum before a change in ${lastMissed} of ${lastStrums.length} changes.`,
+        tip: 'Keep strumming through the last beat and change right after it; at first, a slower tempo gives you the time.',
+      });
+    }
+
+    // Overall rushing or dragging (when the changes aren't the main story).
+    if (!changeFinding && allOffset != null && Math.abs(allOffset) >= DRILL_FLAG) {
+      candidates.push({
+        weight: Math.abs(allOffset) * heard(strums).length * 0.8,
+        text: `Overall you ${allOffset < 0 ? 'rush' : 'drag'}: your strums come about ${coachMs(allOffset)} ms ${earlyLate(allOffset)}.`,
+        tip: allOffset < 0
+          ? 'Let each strum land on its click, not before. Counting "1 2 3 4" out loud helps.'
+          : 'Keep your strumming hand moving with the clicks, so each strum is ready when its click comes.',
+      });
+    }
+
+    // Uneven timing: strums scatter a lot around their group's typical position.
+    const scatter = [];
+    [[changeStrums, changeOffset], [lastStrums, lastOffset], [otherStrums, otherOffset]].forEach(([list, center]) => {
+      if (center != null) heard(list).forEach(s => scatter.push(Math.abs(s.offset - center)));
+    });
+    if (scatter.length >= 8 && median(scatter) >= 0.05) {
+      candidates.push({
+        weight: median(scatter) * scatter.length * 0.5,
+        text: `Your timing varies a lot from strum to strum (about ±${coachMs(median(scatter))} ms).`,
+        tip: 'Try 5–10 BPM slower until the changes feel easy, then speed up again.',
+      });
+    }
+
+    // The hardest change: the chord pair whose first strum comes latest (needs 2 heard).
+    let hardest = null;
+    const byPair = {};
+    heard(changeStrums).forEach(s => {
+      const pair = `${order[s.chord - 1]} → ${order[s.chord]}`;
+      (byPair[pair] = byPair[pair] || []).push(s.offset);
+    });
+    const pairs = Object.entries(byPair).filter(([, offsets]) => offsets.length >= 2)
+      .map(([pair, offsets]) => ({ pair, offset: median(offsets) }));
+    if (pairs.length >= 2) {
+      const worst = pairs.reduce((a, b) => (b.offset > a.offset ? b : a));
+      if (worst.offset >= 0.06 && (changeOffset == null || worst.offset - changeOffset >= 0.03)) {
+        const [from, to] = worst.pair.split(' → ');
+        hardest = { from, to, offset: worst.offset };
+      }
+    }
+
+    const all = strums.filter(s => s.result);
+    return {
+      total: strums.length,
+      onTime: strums.filter(s => s.result === 'ontime').length,
+      missed: strums.filter(s => s.result === 'miss').length,
+      judged: all.length,
+      changeOffset,
+      otherOffset,
+      changes: changeStrums.length,
+      changeMissed,
+      hardest,
+      findings: candidates.sort((a, b) => b.weight - a.weight).slice(0, COACH_MAX_FINDINGS).map(({ text, tip }) => ({ text, tip })),
+    };
+  }
+
   // ======================================================================
   // Exports
   // ======================================================================
@@ -1369,7 +1562,8 @@
     median, upperMedian, joinWithAnd, STROKE_NAMES, changeWeight, pickNextChord,
     DAILY_GOAL_MINUTES, dayString, shiftDay, currentStreak, bestStreak, countPlayedMinute,
     saneDelay, soundDelayFrom, heardTimeFrom, TYPICAL_MIC_DELAY, metroPosition, metroSlotOfSound,
-    metroSlotsOver, strumScreen, clickDelayFrom, calibrationResult, noteHint, stringHint,
+    metroSlotsOver, strumScreen, clickDelayFrom, calibrationResult, noteHint, stringHint, drillTiming,
+    createClickListener,
     MAX_SOUND_DELAY, STRUM_MISS_GRACE, strumRefractory, judgeStrums,
     createOnsetDetector, findToneStart, SLOTS_PER_BAR, COUNT_LABELS, onTimeWindow, classifyOffset, strumCoach,
     createLevelTracker, createStrumJudge, SETTLE_MS, STRING_RING_DB, bandPeakDb, localFloorDb, stringProminences,
