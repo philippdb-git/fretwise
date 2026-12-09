@@ -1856,6 +1856,176 @@
   }
 
   // ======================================================================
+  // 14. Perfect Fast Changes (one-minute changes screen, second mode)
+  // ======================================================================
+  // Change between two chords as fast as you can while keeping every chord clean. The first
+  // new strum after each change is graded once: "perfect" (clean on that strum, muted strings
+  // quiet) or "fixed" (another strum was needed). The drill still moves on only once the chord
+  // is clean.
+
+  // A first strum that isn't clean after this much judged time (ms) counts as fixed; a clean
+  // strum is recognized after about 250 ms of matching notes (NOTES_HOLD_MS), so this leaves
+  // room for a slightly slow start.
+  const PFC_GRADE_MS = 700;
+
+  // What went wrong in a judged strum: [{ string, label, kind: 'dead'|'ringing', fret }], or one
+  // { kind: 'notes' } entry when the strings were fine but the notes weren't the chord.
+  function strumProblems(result) {
+    const problems = [
+      ...(result.dead || []).map(d => ({ string: d.string, label: d.label, kind: 'dead', fret: d.fret })),
+      ...(result.ringing || []).map(r => ({ string: r.string, label: r.label, kind: 'ringing', fret: -1 })),
+    ];
+    if (!problems.length && !result.clean) problems.push({ string: null, label: 'notes', kind: 'notes', fret: null });
+    return problems;
+  }
+
+  // Decides the grade of the first strum from its latest judge result (createStrumJudge):
+  //   { grade: 'perfect' } once it is clean, { grade: 'fixed', problems } once every string
+  //   was heard enough and PFC_GRADE_MS passed without it being clean, else null (keep
+  //   listening). ended: the strum is over (a new strum began or it went quiet): then an
+  //   unclean strum that was heard enough is fixed, and one too short to judge stays null.
+  function gradeFirstStrum(result, { ended = false } = {}) {
+    if (!result) return null;
+    if (result.clean) return { grade: 'perfect', problems: [] };
+    if (!result.enough) return null;
+    if (result.bodyMs >= PFC_GRADE_MS || ended) return { grade: 'fixed', problems: strumProblems(result) };
+    return null;
+  }
+
+  // Follows one change, frame by frame, and grades its first strum.
+  //   start(changeAt, ringingOnset): the last chord was clean at changeAt (ms); ringingOnset
+  //     is its strum (onsetId), which still rings and isn't judged against the new chord.
+  //   feed(onsetId, result, now): every judged frame of the new chord (result may be null).
+  //     Returns the grade once, when it is decided ({ grade, problems, firstStrumAt }).
+  //   clean(now): the new chord came out clean; returns the change record
+  //     { grade, problems, changeSec (last clean -> first new strum), cleanSec (-> clean) }.
+  // A strum too short to judge doesn't count: the next one is the first strum.
+  function createChangeGrader() {
+    let changeAt = 0, oldOnset = null, firstOnset = null, firstAt = null, last = null, graded = null;
+    return {
+      start(at, ringingOnset) {
+        changeAt = at;
+        oldOnset = ringingOnset;
+        firstOnset = null;
+        firstAt = null;
+        last = null;
+        graded = null;
+      },
+      get graded() { return graded; },
+      feed(onsetId, result, now) {
+        if (graded || onsetId == null || onsetId === oldOnset) return null;
+        if (firstOnset !== null && onsetId !== firstOnset) {
+          // A new strum began: the first one is over.
+          const ended = gradeFirstStrum(last, { ended: true });
+          if (ended) {
+            graded = { ...ended, firstStrumAt: firstAt };
+            return graded;
+          }
+          firstOnset = null; // too short to judge: this one is the first strum now
+        }
+        if (firstOnset === null) {
+          firstOnset = onsetId;
+          if (firstAt === null) firstAt = now;
+        }
+        if (result) last = result;
+        const grade = gradeFirstStrum(last);
+        if (grade) graded = { ...grade, firstStrumAt: firstAt };
+        return graded;
+      },
+      clean(now) {
+        const first = firstAt !== null ? firstAt : now;
+        const grade = graded || { grade: 'perfect', problems: [] };
+        return {
+          grade: grade.grade,
+          problems: grade.problems,
+          changeSec: Math.max(0, (first - changeAt) / 1000),
+          cleanSec: Math.max(0, (now - changeAt) / 1000),
+        };
+      },
+    };
+  }
+
+  // Tips need a pattern, not one slip.
+  const PFC_STRING_MIN = 3;        // fixes caused by one string before it gets a tip
+  const PFC_STRING_SHARE = 0.3;    // ... and this share of all fixes
+  const PFC_GOOD_SHARE = 0.7;      // "mostly perfect"
+  const PFC_SLOW_SEC = 1.5;        // average change time that counts as slow
+  const PFC_POOR_SHARE = 0.5;      // "often fixed"
+  const PFC_FAST_SEC = 1.2;        // ... while changing this fast: rushing
+  const PFC_MAX_TIPS = 3;
+
+  const average = values => (values.length ? values.reduce((sum, v) => sum + v, 0) / values.length : null);
+
+  // The tip for a string that often needed a fix.
+  function pfcStringTip(spot) {
+    const chord = CHORD_BY_KEY[spot.chord];
+    const name = chord ? chord.chip : spot.chord;
+    if (spot.kind === 'ringing') {
+      const mute = chord && chord.mutes[spot.string];
+      if (mute && mute.by === 'lean') return `In ${name}, let finger ${mute.finger} lean against the ${spot.label} string as it lands, so the string is muted from the first strum.`;
+      if (mute && mute.by === 'thumb') return `In ${name}, bring your thumb over the neck as you change, so it mutes the ${spot.label} string from the first strum.`;
+      return `In ${name}, aim your strum: the ${spot.label} string should stay silent.`;
+    }
+    if (spot.kind === 'notes') return `${name} often didn't sound like the chord on the first strum: place all fingers before you strum.`;
+    if (spot.fret === 0) return `In ${name}, the open ${spot.label} string is often touched: land the fingers on their tips, arched.`;
+    const finger = chord && chord.fingers[spot.string];
+    const who = finger === 'T' ? 'your thumb' : finger ? `finger ${finger}` : 'the finger';
+    return `In ${name}, ${who} on the ${spot.label} string (fret ${spot.fret}) often lands short: aim it right behind the fret as you change.`;
+  }
+
+  // Sums up a session. changes: [{ from, to, grade, problems, changeSec, cleanSec }] (chord
+  // keys). Returns { total, perfect, perfectShare, avgChange, avgClean, directions:
+  // [{ from, to, count, perfect, avgChange }], worstString: { chord, string, label, kind, fret,
+  // count } | null, tips: [text] }.
+  function pfcSummary(changes) {
+    const total = changes.length;
+    const perfect = changes.filter(c => c.grade === 'perfect').length;
+    const perfectShare = total ? perfect / total : 0;
+    const avgChange = average(changes.map(c => c.changeSec));
+    const avgClean = average(changes.map(c => c.cleanSec));
+
+    const byDirection = {};
+    changes.forEach(c => {
+      const key = c.from + '→' + c.to;
+      (byDirection[key] = byDirection[key] || { from: c.from, to: c.to, list: [] }).list.push(c);
+    });
+    const directions = Object.values(byDirection).map(d => ({
+      from: d.from,
+      to: d.to,
+      count: d.list.length,
+      perfect: d.list.filter(c => c.grade === 'perfect').length,
+      avgChange: average(d.list.map(c => c.changeSec)),
+    }));
+
+    // Which string (of which chord) caused the most fixes.
+    const spots = {};
+    const fixed = changes.filter(c => c.grade === 'fixed');
+    fixed.forEach(c => (c.problems || []).forEach(p => {
+      const key = `${c.to}|${p.kind}|${p.string}`;
+      const spot = spots[key] || (spots[key] = { chord: c.to, string: p.string, label: p.label, kind: p.kind, fret: p.fret, count: 0 });
+      spot.count++;
+    }));
+    const worstString = Object.values(spots).sort((x, y) => y.count - x.count)[0] || null;
+
+    const tips = [];
+    if (worstString && worstString.count >= PFC_STRING_MIN && worstString.count >= PFC_STRING_SHARE * fixed.length) {
+      tips.push(pfcStringTip(worstString));
+    }
+    if (total >= 4 && perfectShare >= PFC_GOOD_SHARE && avgChange >= PFC_SLOW_SEC) {
+      tips.push('Your changes are clean but slow: lift all fingers together and put them down as one shape, instead of one finger after the other.');
+    }
+    if (total >= 4 && perfectShare < PFC_POOR_SHARE && avgChange < PFC_FAST_SEC) {
+      tips.push('Slow down: quality over speed. Strum only when the whole shape is in place, then speed up once most changes are perfect.');
+    }
+    const slowest = directions.filter(d => d.count >= 3).sort((x, y) => y.avgChange - x.avgChange);
+    if (slowest.length === 2 && slowest[0].avgChange >= slowest[1].avgChange + 0.5) {
+      const name = key => (CHORD_BY_KEY[key] ? CHORD_BY_KEY[key].chip : key);
+      tips.push(`${name(slowest[0].from)} → ${name(slowest[0].to)} is your slower direction: practise just that change a few times, slowly.`);
+    }
+    return { total, perfect, perfectShare, avgChange, avgClean, directions, worstString, tips: tips.slice(0, PFC_MAX_TIPS) };
+  }
+
+  // ======================================================================
   // Exports
   // ======================================================================
 
@@ -1866,6 +2036,7 @@
     metroSlotsOver, strumScreen, clickDelayFrom, calibrationResult, noteHint, stringHint, drillTiming,
     createClickListener, CHORD_GROUPS, soundName, mutedStringChecks, mutedProminences, chordNote,
     MUTED_RING_DB, muteHint, stringsHint,
+    PFC_GRADE_MS, strumProblems, gradeFirstStrum, createChangeGrader, pfcSummary, pfcStringTip,
     MAX_SOUND_DELAY, STRUM_MISS_GRACE, strumRefractory, judgeStrums,
     createOnsetDetector, findToneStart, SLOTS_PER_BAR, COUNT_LABELS, onTimeWindow, classifyOffset, strumCoach,
     createLevelTracker, createStrumJudge, SETTLE_MS, STRING_RING_DB, bandPeakDb, localFloorDb, stringProminences,

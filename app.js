@@ -31,6 +31,9 @@
     clean: 0,     // total clean chords, all modes
     minute: {},   // one-minute bests: 'A ⇄ B' (sorted pair) -> {best, at}
     minuteDays: {}, // one-minute best per day: 'A ⇄ B' -> {'YYYY-MM-DD': best}
+    pfc: {},      // perfect fast changes per pair: 'A ⇄ B' -> {best, last}: {perfect, total, minutes, at}
+                  // (best = most perfect changes per minute)
+    pfcDays: {},  // perfect fast changes, best session per day: 'A ⇄ B' -> {'YYYY-MM-DD': {perfect, total, minutes}}
     strings: {},  // per chord, the last STRUM_HISTORY judged strums: key -> [deadMask, ...]
                   // (deadMask bit s set = string s did not ring; bit 0 = low E)
     metro: {},    // metronome bests: '<chords> @ <bpm>' -> {score, of, at}
@@ -42,6 +45,7 @@
       practice: ['C', 'G', 'D', 'Em', 'Am'], shuffle: true,
       metroSeq: ['G', 'C', 'D'], bpm: 60, beats: 4, rounds: 16,
       pairA: 'C', pairB: 'G', sens: 5, autoSens: true, showDetail: false,
+      minuteMode: 'minute', pfcMinutes: 1, // one-minute changes screen: 'minute' or 'pfc'
       strumPattern: 'D-D-D-D-', strumBpm: 60, strumBars: 8,
       strumLatency: null, // last measured speaker + mic delay in seconds, from the count-in
                           // clicks or the timing check (null = never measured)
@@ -1624,10 +1628,21 @@
 
   // ===================================================================== one-minute drill
   // Alternate between two chords for 60 s (after a 3 s count-down); each clean chord counts.
+  // Perfect fast changes: pairs suggested per course module (keys of Music.CHORDS).
+  const PFC_SUGGESTED = [
+    { module: 'Module 8', pairs: [['G-big', 'D'], ['Cadd9', 'Dsus4']] },
+    { module: 'Module 9', pairs: [['C', 'Fmaj7'], ['C', 'Fmaj7/C'], ['D', 'F']] },
+    { module: 'Module 10', pairs: [['C', 'G-weak'], ['G', 'Am'], ['C', 'F'], ['G', 'F'], ['Am', 'F']] },
+    { module: 'Module 13', pairs: [['E7-2', 'B7'], ['B7', 'A7-mini'], ['G7', 'C7'], ['C7', 'D7']] },
+  ];
+  const PFC_LENGTHS = [1, 2];          // minutes
+  const PFC_HARDEST_MIN_CHANGES = 4;   // changes in a pair's last session before it can be "hardest"
+
   const Minute = (() => {
     const COUNTDOWN_MS = 3000;
     const DRILL_MS = 60000;
     let run = null; // the drill in progress, or null
+    const pfcMode = () => state.prefs.minuteMode === 'pfc';
 
     // Storage key for a pair, independent of which chord is first.
     const canon = (a, b) => [a, b].sort().join(' ⇄ ');
@@ -1648,9 +1663,84 @@
         save();
         renderSetup();
       });
-      const best = bestFor(state.prefs.pairA, state.prefs.pairB);
-      byId('oBestLine').textContent = best != null ? `Your best for ${chordLabel(state.prefs.pairA)} and ${chordLabel(state.prefs.pairB)}: ${best} changes` : NBSP;
+      const pfc = pfcMode();
+      byId('oModeMinute').setAttribute('aria-selected', String(!pfc));
+      byId('oModePfc').setAttribute('aria-selected', String(pfc));
+      byId('oPfcSetup').hidden = !pfc;
+      const pairText = `${chordLabel(state.prefs.pairA)} and ${chordLabel(state.prefs.pairB)}`;
+      if (pfc) {
+        byId('oIntro').textContent = 'Change between two chords as fast as you can, but keep every chord clean: quality over speed. Strum slowly so you can hear every string. A change is perfect when its first strum is clean.';
+        const minutes = state.prefs.pfcMinutes;
+        chips(byId('oLength'), PFC_LENGTHS, m => m === minutes, m => {
+          state.prefs.pfcMinutes = m;
+          save();
+          renderSetup();
+        }, m => `${m} min`);
+        renderSuggestions();
+        byId('oStart').textContent = `Start ${minutes} minute${minutes > 1 ? 's' : ''}`;
+        const entry = state.pfc[canon(state.prefs.pairA, state.prefs.pairB)];
+        byId('oBestLine').textContent = entry
+          ? `Your best for ${pairText}: ${perMinute(entry.best).toFixed(1)} perfect changes per minute`
+          : NBSP;
+      } else {
+        byId('oIntro').textContent = 'Switch between two chords as fast as you can for one minute. Each clean chord counts.';
+        byId('oStart').textContent = 'Start one minute';
+        const best = bestFor(state.prefs.pairA, state.prefs.pairB);
+        byId('oBestLine').textContent = best != null ? `Your best for ${pairText}: ${best} changes` : NBSP;
+      }
     }
+
+    const perMinute = session => session.perfect / session.minutes;
+
+    // Suggested pairs per module, plus your hardest pairs: the lowest share of perfect changes
+    // in your last session of a pair, or (before any) your lowest one-minute bests.
+    function hardestPairs() {
+      const fromPfc = Object.entries(state.pfc)
+        .filter(([, entry]) => entry.last && entry.last.total >= PFC_HARDEST_MIN_CHANGES)
+        .sort((x, y) => x[1].last.perfect / x[1].last.total - y[1].last.perfect / y[1].last.total)
+        .map(([pairKey]) => pairKey);
+      const fromMinute = Object.entries(state.minute).sort((x, y) => x[1].best - y[1].best).map(([pairKey]) => pairKey);
+      const keys = (fromPfc.length ? fromPfc : fromMinute)
+        .map(pairKey => pairKey.split(' ⇄ '))
+        .filter(pair => pair.every(key => Music.CHORD_BY_KEY[key]));
+      return keys.slice(0, 3);
+    }
+
+    function renderSuggestions() {
+      const box = byId('oSuggest');
+      box.innerHTML = '';
+      const groups = PFC_SUGGESTED.map(g => ({ title: g.module, pairs: g.pairs }));
+      const hardest = hardestPairs();
+      if (hardest.length) groups.unshift({ title: 'Your hardest pairs', pairs: hardest });
+      const current = canon(state.prefs.pairA, state.prefs.pairB);
+      groups.forEach(group => {
+        const row = document.createElement('div');
+        row.className = 'pfc-suggest-group';
+        const title = document.createElement('span');
+        title.className = 'lbl';
+        title.textContent = group.title;
+        row.appendChild(title);
+        const holder = document.createElement('div');
+        holder.className = 'chips';
+        chips(holder, group.pairs.map(pair => pair.join('|')), id => canon(...id.split('|')) === current, id => {
+          const [a, b] = id.split('|');
+          state.prefs.pairA = a;
+          state.prefs.pairB = b;
+          save();
+          renderSetup();
+        }, id => id.split('|').map(chordLabel).join(' ⇄ '));
+        row.appendChild(holder);
+        box.appendChild(row);
+      });
+    }
+
+    const setMode = mode => {
+      state.prefs.minuteMode = mode;
+      save();
+      renderSetup();
+    };
+    byId('oModeMinute').addEventListener('click', () => setMode('minute'));
+    byId('oModePfc').addEventListener('click', () => setMode('pfc'));
 
     const panel = which => showPanel({ setup: 'oSetup', run: 'oRun', done: 'oDone' }, which);
 
@@ -1662,22 +1752,63 @@
     async function start() {
       if (!(await startMic())) return;
       if (run || currentTab !== 'drills') return; // started twice, or left the tab meanwhile
+      const pfc = pfcMode();
+      const minutes = pfc ? state.prefs.pfcMinutes : 1;
       run = {
         a: state.prefs.pairA,
         b: state.prefs.pairB,
+        pfc,
+        minutes,
         expect: Math.random() < 0.5 ? 0 : 1, // 0 = waiting for a, 1 = waiting for b
         count: 0,
         judge: strumJudge(),
         startAt: performance.now() + COUNTDOWN_MS,
-        endAt: performance.now() + (COUNTDOWN_MS + DRILL_MS),
+        endAt: performance.now() + (COUNTDOWN_MS + minutes * DRILL_MS),
         lastChange: performance.now() + COUNTDOWN_MS,
         times: {}, // key -> seconds it took to switch to that chord, per change
+        // Perfect fast changes: the first chord only starts the clock; every change after it
+        // is graded on its first strum.
+        grader: Music.createChangeGrader(),
+        prevKey: null,      // the last clean chord (null before the first one)
+        ringingOnset: null, // its strum, still ringing after the change
+        changes: [],        // [{from, to, grade, problems, changeSec, cleanSec}]
       };
       byId('oCount').textContent = '0';
+      byId('oCountLabel').textContent = pfc ? 'changes · 0 perfect' : 'changes';
+      byId('oDots').hidden = !pfc;
+      renderDots(null, null);
       setChord(expectedKey());
       view.status('Get ready…');
       panel('run');
       run.raf = requestAnimationFrame(draw);
+    }
+
+    // Six dots above the diagram for the last judged strum: blue = rings, red = doesn't ring,
+    // red with a cross = should be muted but rings, grey = not played (or quiet, as it should).
+    function renderDots(result, chord) {
+      const left = 22, gap = 19.2; // the diagram's string positions (see diagram())
+      const parts = ['<svg viewBox="0 0 140 20" xmlns="' + SVGNS + '" role="img">'];
+      const labels = [];
+      for (let string = 0; string < 6; string++) {
+        let kind = 'none';
+        if (result && chord) {
+          const played = result.strings.find(x => x.string === string);
+          const muted = (result.muted || []).find(x => x.string === string);
+          if (played) kind = played.ok ? 'rings' : 'dead';
+          else if (muted && muted.ringing) kind = 'ringing';
+        }
+        const x = left + string * gap;
+        parts.push(`<circle class="string-dot ${kind}" cx="${x}" cy="10" r="7"/>`);
+        if (kind === 'ringing') {
+          parts.push(`<path class="string-cross" d="M${x - 3.5},6.5 L${x + 3.5},13.5 M${x + 3.5},6.5 L${x - 3.5},13.5"/>`);
+        }
+        const name = Music.STRING_LABELS[string];
+        labels.push({ rings: `${name} rings`, dead: `${name} doesn't ring`, ringing: `${name} rings but should be muted`, none: `${name} not played` }[kind]);
+      }
+      parts.push('</svg>');
+      const box = byId('oDots');
+      box.innerHTML = parts.join('');
+      box.setAttribute('aria-label', 'Last strum: ' + labels.join(', '));
     }
 
     function setChord(key) {
@@ -1686,15 +1817,26 @@
       view.setChord(Music.CHORD_BY_KEY[key]);
     }
 
+    // "high E", "A rang", "notes": what needed fixing on the first strum.
+    function problemText(problems) {
+      const first = (problems || [])[0];
+      if (!first) return 'strum again';
+      if (first.kind === 'ringing') return `${first.label} rang`;
+      return first.label;
+    }
+
     // A chord counted: a big blue "✓ C" pops up over the chord for a moment, the card lights
     // up blue and the hint line says so, then the next chord's prompt comes back.
-    function showHit(key) {
+    function showHit(key, change) {
       const badge = byId('oHit');
-      badge.textContent = `✓ ${chordName(key)}`;
+      badge.classList.toggle('fixed', Boolean(change && change.grade === 'fixed'));
+      if (!change) badge.textContent = `✓ ${chordName(key)}`;
+      else if (change.grade === 'perfect') badge.textContent = '✓ Perfect';
+      else badge.textContent = `Fixed · ${problemText(change.problems)}`;
       restartAnimation(badge, 'show');
       restartAnimation(byId('oRun'), 'hit');
       restartAnimation(byId('oCount'), 'bump');
-      view.status(`Clean ${key}!`, 'good');
+      view.status(`Clean ${chordLabel(key)}!`, 'good');
       clearTimeout(run.hitTimer);
       run.hitTimer = setTimeout(() => {
         if (run && byId('oStatus').classList.contains('good')) view.status(STRUM_PROMPT);
@@ -1725,22 +1867,39 @@
       view.show(frame);
       if (performance.now() < run.startAt || !view.track(frame)) return;
       const key = expectedKey();
-      const result = run.judge.feed(frame, Music.CHORD_BY_KEY[key]);
+      const chord = Music.CHORD_BY_KEY[key];
+      const result = run.judge.feed(frame, chord);
+      const now = performance.now();
+      if (run.pfc && run.prevKey) run.grader.feed(frame.onsetId, result, now);
       if (!result) return;
       view.judged(frame, result);
+      if (run.pfc && result.enough && frame.onsetId !== run.ringingOnset) renderDots(result, chord);
       if (result.clean) {
-        const now = performance.now();
         (run.times[key] = run.times[key] || []).push((now - run.lastChange) / 1000);
         run.lastChange = now;
-        run.count++;
+        let change = null;
+        if (run.pfc && run.prevKey) {
+          change = { from: run.prevKey, to: key, ...run.grader.clean(now) };
+          run.changes.push(change);
+        }
+        if (run.pfc) {
+          run.prevKey = key;
+          run.ringingOnset = frame.onsetId;
+          run.grader.start(now, frame.onsetId);
+        }
+        run.count = run.pfc ? run.changes.length : run.count + 1;
         run.expect = 1 - run.expect; // switch to the other chord
         run.judge.reset();
         state.clean++;
         save();
         markDay();
         byId('oCount').textContent = run.count;
+        if (run.pfc) {
+          const perfect = run.changes.filter(c => c.grade === 'perfect').length;
+          byId('oCountLabel').textContent = `change${run.count === 1 ? '' : 's'} · ${perfect} perfect`;
+        }
         setChord(expectedKey());
-        showHit(key);
+        showHit(key, change);
       }
     }
     Engine.listeners.add(onFrame);
@@ -1755,6 +1914,13 @@
     function finish() {
       const finished = run;
       halt();
+      if (finished.pfc) {
+        finishPfc(finished);
+        return;
+      }
+      byId('oPfcDone').hidden = true;
+      byId('oStats').hidden = false;
+      byId('oScoreLabel').textContent = 'changes in one minute';
       const pairKey = canon(finished.a, finished.b);
       const prev = (state.minute[pairKey] || {}).best;
       const isBest = prev == null || finished.count > prev;
@@ -1787,6 +1953,90 @@
       panel('done');
     }
 
+    // ---- perfect fast changes results
+    function finishPfc(finished) {
+      const summary = Music.pfcSummary(finished.changes);
+      const pairKey = canon(finished.a, finished.b);
+      const session = { perfect: summary.perfect, total: summary.total, minutes: finished.minutes, at: Date.now() };
+      const entry = state.pfc[pairKey] || {};
+      const previous = entry.last || null;
+      const prevBest = entry.best || null;
+      const isBest = summary.total > 0 && (!prevBest || perMinute(session) > perMinute(prevBest));
+      if (summary.total > 0) {
+        state.pfc[pairKey] = { best: isBest ? session : prevBest, last: session };
+        const days = state.pfcDays[pairKey] || (state.pfcDays[pairKey] = {});
+        const today = dayStr(new Date());
+        if (!days[today] || perMinute(session) > perMinute(days[today])) days[today] = { perfect: session.perfect, total: session.total, minutes: session.minutes };
+      }
+      const pairText = `${chordLabel(finished.a)} ⇄ ${chordLabel(finished.b)}`;
+      addRecent(`Perfect fast changes ${pairText}: ${summary.perfect} of ${summary.total} perfect (${finished.minutes} min)`);
+      save();
+
+      byId('oScore').textContent = summary.perfect;
+      byId('oScoreLabel').textContent = `perfect change${summary.perfect === 1 ? '' : 's'} in ${finished.minutes} minute${finished.minutes > 1 ? 's' : ''}`;
+      byId('oStats').hidden = true;
+      byId('oPfcDone').hidden = false;
+      byId('oDoneLine').textContent = NBSP;
+
+      if (!summary.total) {
+        byId('oPfcLine').textContent = 'No changes yet.';
+        byId('oPfcTimes').textContent = 'A change counts once the new chord is clean. Strum slowly and let every string ring.';
+        byId('oPfcDirections').innerHTML = '';
+        byId('oPfcString').textContent = '';
+        byId('oPfcTips').innerHTML = '';
+        byId('oPfcCompare').textContent = '';
+        panel('done');
+        return;
+      }
+      const share = Math.round(summary.perfectShare * 100);
+      byId('oPfcLine').textContent = `${summary.perfect} of ${summary.total} changes perfect on the first strum (${share}%)`;
+      byId('oPfcTimes').textContent = `Average change time: ${summary.avgChange.toFixed(1)} s from the last clean chord to the first strum of the next, ${summary.avgClean.toFixed(1)} s until it was clean.`;
+
+      const dirBox = byId('oPfcDirections');
+      dirBox.innerHTML = '';
+      summary.directions.forEach(d => {
+        const row = document.createElement('div');
+        row.className = 'pfc-direction';
+        const name = document.createElement('span');
+        name.textContent = `${chordLabel(d.from)} → ${chordLabel(d.to)}`;
+        const text = document.createElement('span');
+        text.textContent = `${d.avgChange.toFixed(1)} s · ${d.perfect} of ${d.count} perfect`;
+        row.append(name, text);
+        dirBox.appendChild(row);
+      });
+
+      const worst = summary.worstString;
+      let stringText = '';
+      if (worst && worst.kind === 'ringing') stringText = `Most fixes: the ${worst.label} string rang in ${chordLabel(worst.chord)} although it should be muted (${worst.count}×).`;
+      else if (worst && worst.kind === 'notes') stringText = `Most fixes: ${chordLabel(worst.chord)} didn't sound like the chord on the first strum (${worst.count}×).`;
+      else if (worst) stringText = `Most fixes: the ${worst.label} string in ${chordLabel(worst.chord)} didn't ring (${worst.count}×).`;
+      else stringText = 'Every change was perfect on the first strum.';
+      byId('oPfcString').textContent = stringText;
+
+      const tipList = byId('oPfcTips');
+      tipList.innerHTML = '';
+      const tips = summary.tips.length ? summary.tips
+        : [summary.perfectShare >= 0.8 ? 'Most changes were perfect: try changing a little faster next time.' : 'Keep going: strum slowly, and only once the whole shape is in place.'];
+      tips.forEach(tip => {
+        const li = document.createElement('li');
+        const para = document.createElement('p');
+        para.textContent = tip;
+        li.appendChild(para);
+        tipList.appendChild(li);
+      });
+
+      let compare = `${perMinute(session).toFixed(1)} perfect changes per minute.`;
+      if (previous) {
+        const prevShare = Math.round(100 * previous.perfect / Math.max(1, previous.total));
+        compare += ` Last time on this pair: ${perMinute(previous).toFixed(1)} per minute, ${prevShare}% perfect.`;
+      }
+      if (isBest && prevBest) compare += ' New best!';
+      else if (prevBest && !isBest) compare += ` Your best: ${perMinute(prevBest).toFixed(1)} per minute.`;
+      else if (!prevBest) compare += ' First session on this pair saved.';
+      byId('oPfcCompare').textContent = compare;
+      panel('done');
+    }
+
     // Ends the drill in progress: timer off, nothing saved, screens unchanged.
     function halt() {
       if (!run) return;
@@ -1814,7 +2064,7 @@
       renderSetup();
     });
     renderSetup();
-    return { stop, renderSetup };
+    return { stop, renderSetup, testRun: () => run }; // testRun: for the test harness only
   })();
 
   tabHandlers.drills = () => {
@@ -2461,7 +2711,37 @@
     pairs.forEach(pair => container.appendChild(minuteChart(pair.pairKey, pair.days.slice(-CHART_DAYS))));
   }
 
-  function minuteChart(pairKey, days) {
+  // Perfect fast changes per pair: best session per day, as perfect changes per minute.
+  function renderPfcCharts(container) {
+    container.innerHTML = '';
+    const pairs = Object.entries(state.pfcDays)
+      .map(([pairKey, days]) => ({ pairKey, days: Object.entries(days).sort((a, b) => a[0].localeCompare(b[0])) }))
+      .filter(p => p.days.length)
+      .sort((a, b) => b.days[b.days.length - 1][0].localeCompare(a.days[a.days.length - 1][0]));
+    if (!pairs.length) {
+      const empty = document.createElement('p');
+      empty.className = 'fine';
+      empty.textContent = 'No perfect fast changes yet. Pick "Perfect fast changes" in the one-minute changes screen.';
+      container.appendChild(empty);
+      return;
+    }
+    const round = value => Math.round(value * 10) / 10;
+    pairs.forEach(pair => {
+      const days = pair.days.slice(-CHART_DAYS);
+      const sessions = Object.fromEntries(days);
+      container.appendChild(minuteChart(pair.pairKey, days.map(([day, s]) => [day, round(s.perfect / s.minutes)]), {
+        describe: (day, value) => {
+          const s = sessions[day];
+          return `${shortDate(day)}: ${value} perfect changes per minute · ${s.perfect} of ${s.total} perfect (${Math.round(100 * s.perfect / Math.max(1, s.total))}%)`;
+        },
+        aria: 'perfect changes per minute, best session per day',
+        latestNote: (s => `(${Math.round(100 * s.perfect / Math.max(1, s.total))}% perfect)`)(days[days.length - 1][1]),
+      }));
+    });
+  }
+
+  function minuteChart(pairKey, days, options = {}) {
+    const describe = options.describe || ((day, score) => `${shortDate(day)}: ${score} changes`);
     const card = document.createElement('div');
     card.className = 'mchart';
     const scores = days.map(([, best]) => best);
@@ -2476,9 +2756,9 @@
     title.textContent = pairLabel(pairKey);
     const summary = document.createElement('span');
     summary.className = 'mchart-summary';
-    let summaryText = `latest ${latest} · best ${best}`;
+    let summaryText = `latest ${latest}${options.latestNote ? ' ' + options.latestNote : ''} · best ${best}`;
     if (days.length > 1) {
-      const change = latest - first;
+      const change = Math.round((latest - first) * 10) / 10;
       summaryText += ` · ${change >= 0 ? '+' : ''}${change} since ${shortDate(days[0][0])}`;
     }
     summary.textContent = summaryText;
@@ -2493,7 +2773,7 @@
     const svg = document.createElementNS(SVGNS, 'svg');
     svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
     svg.setAttribute('role', 'img');
-    svg.setAttribute('aria-label', `${pairKey}: one-minute best per day, latest ${latest}, best ${best}`);
+    svg.setAttribute('aria-label', `${pairLabel(pairKey)}: ${options.aria || 'one-minute best per day'}, latest ${latest}, best ${best}`);
 
     const baseline = document.createElementNS(SVGNS, 'line');
     baseline.setAttribute('x1', left); baseline.setAttribute('x2', W - right);
@@ -2517,7 +2797,7 @@
       bar.setAttribute('d', `M${x},${H - bottom} V${y + r} Q${x},${y} ${x + r},${y} H${x + barW - r} Q${x + barW},${y} ${x + barW},${y + r} V${H - bottom} Z`);
       bar.setAttribute('class', 'mchart-bar' + (i === latestIndex ? ' latest' : ''));
       const tip = document.createElementNS(SVGNS, 'title');
-      tip.textContent = `${shortDate(day)}: ${score} changes`;
+      tip.textContent = describe(day, score);
       bar.appendChild(tip);
       svg.appendChild(bar);
 
@@ -2527,7 +2807,7 @@
       hit.setAttribute('width', slot); hit.setAttribute('height', H);
       hit.setAttribute('class', 'mchart-hit');
       hit.addEventListener('click', () => {
-        caption.textContent = `${shortDate(day)}: ${score} changes`;
+        caption.textContent = describe(day, score);
         svg.querySelectorAll('.mchart-bar').forEach((b, j) => b.classList.toggle('picked', j === i));
       });
       svg.appendChild(hit);
@@ -2635,6 +2915,7 @@
 
     seedMinuteDays();
     renderMinuteCharts(byId('sMinute'));
+    renderPfcCharts(byId('sPfc'));
     renderWeakSpots(byId('sWeak'));
 
     const metroRows = Object.entries(state.metro)
@@ -2697,6 +2978,7 @@
       Engine,
       Strum,
       Metro,
+      Minute,
       diagram,
       S: state,
       start: () => Engine.start(true),

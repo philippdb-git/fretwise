@@ -657,7 +657,7 @@ ul.plain li.empty { color: var(--muted); font-size: .9rem; justify-content: flex
   .chord-name { font-size: 3rem; }
   .chord-name.huge { font-size: 4rem; }
   .tuner-note { font-size: 5rem; }
-  .diagram svg { width: 118px; }
+  .diagram svg, .string-dots svg { width: 118px; }
 }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
@@ -910,3 +910,23 @@ button.slot { min-height: 72px; }
 .st-text { font-size: .8rem; font-weight: 650; color: var(--muted); white-space: nowrap; text-align: right; }
 .st-text.bad { color: var(--bad); }
 .st-head .st-axis { display: flex; justify-content: space-between; font-size: .7rem; font-weight: 650; color: var(--muted); }
+
+/* ---------------------------------------------------------------- perfect fast changes */
+.seg.small button { min-height: 40px; font-size: .9rem; }
+.pfc-setup { display: flex; flex-direction: column; gap: 14px; }
+.pfc-suggest { display: flex; flex-direction: column; gap: 8px; }
+.pfc-suggest-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pfc-suggest-group .lbl { width: 100%; margin: 0; }
+.pfc-suggest .chip { font-size: .9rem; min-height: 40px; }
+.diagram-wrap { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+/* Six dots, one per string, in an SVG as wide as the diagram so they line up with its strings. */
+.string-dots svg { display: block; width: 140px; height: auto; }
+.string-dot { fill: var(--line); }
+.string-dot.rings { fill: var(--good); }
+.string-dot.dead, .string-dot.ringing { fill: var(--bad); }
+.string-cross { stroke: #fff; stroke-width: 2.2; stroke-linecap: round; }
+@media (max-width: 380px) { .string-dots svg { width: 118px; } }
+.hit-badge.fixed { background: var(--accent); font-size: 1.7rem; }
+.pfc-directions { display: flex; flex-direction: column; gap: 6px; }
+.pfc-direction { display: flex; justify-content: space-between; gap: 10px; font-weight: 600; }
+.pfc-direction span:last-child { color: var(--muted); font-weight: 500; text-align: right; }

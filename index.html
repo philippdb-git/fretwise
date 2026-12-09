@@ -135,7 +135,21 @@
     <!-- One-minute drill -->
     <div id="minutePanel" hidden>
       <div id="oSetup" class="card setup">
-        <p class="fine">Switch between two chords as fast as you can for one minute. Each clean chord counts.</p>
+        <div class="seg small" role="tablist" aria-label="Mode">
+          <button type="button" role="tab" id="oModeMinute" aria-selected="true">One minute</button>
+          <button type="button" role="tab" id="oModePfc" aria-selected="false">Perfect fast changes</button>
+        </div>
+        <p class="fine" id="oIntro">Switch between two chords as fast as you can for one minute. Each clean chord counts.</p>
+        <div id="oPfcSetup" class="pfc-setup" hidden>
+          <div>
+            <span class="lbl">Length</span>
+            <div class="chips" id="oLength"></div>
+          </div>
+          <div>
+            <span class="lbl">Suggested pairs</span>
+            <div class="pfc-suggest" id="oSuggest"></div>
+          </div>
+        </div>
         <div class="pair">
           <div><span class="lbl">First chord</span><div class="chips" id="oChipsA"></div></div>
           <div><span class="lbl">Second chord</span><div class="chips" id="oChipsB"></div></div>
@@ -147,18 +161,30 @@
         <div class="run-head"><span class="timer" id="oTimer">60</span><button class="btn ghost small" id="oStop" type="button">Stop</button></div>
         <div class="run-chords one">
           <div class="now"><div class="eyebrow">Play</div><div class="chord-name huge" id="oNow">–</div></div>
-          <div class="diagram" id="oDia"></div>
+          <div class="diagram-wrap">
+            <div class="string-dots" id="oDots" hidden aria-label="Strings in your last strum"></div>
+            <div class="diagram" id="oDia"></div>
+          </div>
           <div class="hit-badge" id="oHit" aria-hidden="true"></div>
         </div>
         <div id="oStatus" class="status" role="status">Strum the chord and let it ring.</div>
         <div class="notes" id="oNotes" aria-hidden="true"></div>
         <p class="detail" id="oDetail" hidden></p>
-        <div class="big-stat"><span id="oCount">0</span><small>changes</small></div>
+        <div class="big-stat"><span id="oCount">0</span><small id="oCountLabel">changes</small></div>
       </div>
       <div id="oDone" class="card done" hidden>
         <div class="eyebrow">Time's up</div>
-        <div class="big-stat"><span id="oScore">0</span><small>changes in one minute</small></div>
+        <div class="big-stat"><span id="oScore">0</span><small id="oScoreLabel">changes in one minute</small></div>
         <p id="oDoneLine" class="fine"></p>
+        <div class="coach" id="oPfcDone" hidden>
+          <p class="timing-line" id="oPfcLine"></p>
+          <p class="fine" id="oPfcTimes"></p>
+          <div class="stats-head">Per direction</div>
+          <div class="pfc-directions" id="oPfcDirections"></div>
+          <p class="fine" id="oPfcString"></p>
+          <ul class="coach-list" id="oPfcTips"></ul>
+          <p class="fine" id="oPfcCompare"></p>
+        </div>
         <div class="chord-stats" id="oStats"></div>
         <button class="btn primary wide" id="oAgain" type="button">Again</button>
       </div>
@@ -263,6 +289,11 @@
       <h3>One-minute changes</h3>
       <p class="fine">Your best score per chord pair on each practice day.</p>
       <div id="sMinute" class="mcharts"></div>
+    </div>
+    <div class="card list-card">
+      <h3>Perfect fast changes</h3>
+      <p class="fine">Per chord pair and day: your best session's perfect changes per minute (changes clean on the first strum), and how many of its changes were perfect.</p>
+      <div id="sPfc" class="mcharts"></div>
     </div>
     <div class="card list-card">
       <h3>Weak spots</h3>
