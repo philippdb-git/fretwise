@@ -165,5 +165,22 @@ check('the barre hint works for the shifted shape too', Music.stringHint([{ stri
 check('"Sounds like" compares the sound, not the grip', Music.noteHint({ missing: [], heard: 'G' }, Music.CHORD_BY_KEY['G-big']),
   'Almost. Strum again and let it ring.');
 
+check('two strings that can\'t be checked', Music.chordNote(Music.CHORD_BY_KEY.Fmaj7),
+  'The app can\'t hear whether the low E string and the A string are muted here (their notes are in the chord).');
+check('a muted string between played ones, no mute info', Music.muteHint([ringing(2)], Music.CHORD_BY_KEY.D),
+  'The D string is ringing. Let a fretting finger lean lightly against it to mute it.');
+check('a wrong bass in a slash chord without a muting finger', Music.muteHint([ringing(0, { belowBass: true, below: true })], Music.CHORD_BY_KEY['D/A']),
+  'The low E string is ringing, but the bass should be A on the A string: start your strum from the A string.');
+check('stringsHint: dead strings when nothing rings', Music.stringsHint({ dead: [{ string: 4, label: 'B', fret: 1 }], ringing: [] }, Music.CHORD_BY_KEY.C),
+  'B string (fret 1) isn\'t ringing clearly. Press down firmly, just behind the fret.');
+check('stringsHint: nothing to say', Music.stringsHint({ dead: [], ringing: [] }, Music.CHORD_BY_KEY.C), null);
+
+// ---------------------------------------------------------------- common changes with the new grips
+console.log('\nCommon changes (metronome drill) with the new grips');
+check('a grip counts like its chord: C -> Big G as common as C -> G', [Music.changeWeight('C', 'G-big'), Music.changeWeight('C', 'G')], [4, 4]);
+check('slash chords count like their chord: C -> G/B', Music.changeWeight('C', 'G/B'), 4);
+check('colour chords count like the chord they decorate: G -> Cadd9, Em -> Em7 key', [Music.changeWeight('G', 'Cadd9'), Music.changeWeight('C', 'Em7')], [4, 4]);
+check('a rare change stays rare: C -> B7 and C -> E7 (2nd grip)', [Music.changeWeight('C', 'B7'), Music.changeWeight('C', 'E7-2')], [1, 1]);
+
 console.log(`\n${fail ? fail + ' failures' : 'all passed'}`);
 process.exit(fail ? 1 : 0);

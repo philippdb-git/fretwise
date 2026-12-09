@@ -1378,7 +1378,13 @@
   const CHANGE_WEIGHT_FAIRLY = 2;   // they share one key
   const CHANGE_WEIGHT_COMMON = 4;   // they share two or more keys, or minor -> its V
 
+  // A chord's root and its family for KEY_DEGREES. Chords from the library use their root and
+  // type, so every grip counts like its chord (Big G like G, G/B like G); colour chords count
+  // like the chord they decorate (Cadd9, Csus2, C5 like C; Em7 like Em; A7sus4 like A7).
+  const KEY_FAMILY = { maj: '', min: 'm', '7': '7', maj7: 'maj7', m7: 'm', sus2: '', sus4: '', '7sus4': '7', add9: '', add11: '', '69': '', '5': '' };
   function parseChordKey(key) {
+    const chord = CHORD_BY_KEY[key];
+    if (chord) return { root: chord.root, type: KEY_FAMILY[chord.type] };
     const m = /^([A-G]#?)(m|7|maj7)?$/.exec(key);
     return m ? { root: NOTE_NAMES.indexOf(m[1]), type: m[2] || '' } : null;
   }

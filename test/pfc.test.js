@@ -97,6 +97,15 @@ const D = Music.CHORD_BY_KEY.D.frets, G = Music.CHORD_BY_KEY.G.frets;
   check('...but the change time starts at the first sound', Math.round(out.record.changeSec * 100) / 100, 0);
 }
 
+{
+  // Clean before any strum was graded (e.g. the very first frame is already clean).
+  const grader = Music.createChangeGrader();
+  grader.start(1000, 7);
+  check('clean without a graded strum: counted perfect, change time 0', grader.clean(1600), { grade: 'perfect', problems: [], changeSec: 0.6, cleanSec: 0.6 });
+  check('...nothing graded yet', grader.graded, null);
+  check('the old chord\'s strum is ignored', grader.feed(7, { clean: true, enough: true, bodyMs: 900 }, 1100), null);
+}
+
 // ---------------------------------------------------------------- pfcSummary
 console.log('\nSession summary');
 const change = (from, to, grade, changeSec, problems = []) => ({ from, to, grade, problems, changeSec, cleanSec: changeSec + 0.5 });
@@ -129,6 +138,14 @@ const deadE = [{ string: 5, label: 'high E', kind: 'dead', fret: 0 }];
   const s = Music.pfcSummary([1, 2, 3].map(() => change('D', 'G5-rock', 'fixed', 1.0, ring)));
   check('a muted string tip says how to mute it', s.tips[0], 'In Rock G, let finger 2 lean against the A string as it lands, so the string is muted from the first strum.');
 }
+check('thumb mute tip', Music.pfcStringTip({ chord: 'D/F#', string: 1, label: 'A', kind: 'ringing', fret: -1 }),
+  'In D/F#, bring your thumb over the neck as you change, so it mutes the A string from the first strum.');
+check('muted string without mute info: aim the strum', Music.pfcStringTip({ chord: 'D', string: 0, label: 'low E', kind: 'ringing', fret: -1 }),
+  'In D, aim your strum: the low E string should stay silent.');
+check('notes tip', Music.pfcStringTip({ chord: 'Cadd9', string: null, label: 'notes', kind: 'notes', fret: null }),
+  'Cadd9 often didn\'t sound like the chord on the first strum: place all fingers before you strum.');
+check('a thumb-fretted string: "your thumb"', Music.pfcStringTip({ chord: 'D/F#', string: 0, label: 'low E', kind: 'dead', fret: 2 }),
+  'In D/F#, your thumb on the low E string (fret 2) often lands short: aim it right behind the fret as you change.');
 {
   const s = Music.pfcSummary([change('G', 'D', 'fixed', 1, deadE), change('D', 'G', 'fixed', 1, [{ string: 0, label: 'low E', kind: 'dead', fret: 3 }]), change('G', 'D', 'perfect', 1), change('D', 'G', 'perfect', 1)]);
   check('different strings each once: no string tip', s.tips.some(t => t.includes('often')), false);
