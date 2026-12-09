@@ -13,6 +13,7 @@
 //   9. Chord changes: which changes are common in songs, for picking the next chord
 //  10. Practice streak and minutes played per day (the Progress tab)
 //  11. Session timing: the phone's sound delay, drill and strumming screens
+//  12. Hints: what to fix when a chord isn't clean
 (function (root) {
   'use strict';
 
@@ -1329,6 +1330,38 @@
   }
 
   // ======================================================================
+  // 12. Hints: what to fix when a chord isn't clean (chord practice, one-minute changes)
+  // ======================================================================
+
+  // From the notes heard (a matchChord result) while playing chordKey.
+  function noteHint(match, chordKey) {
+    if (match.missing.length) return `Missing ${match.missing.join(' and ')}. Check that every string rings clearly.`;
+    if (match.heard && match.heard !== chordKey) return `Sounds like ${match.heard}. Check your finger positions.`;
+    return 'Almost. Strum again and let it ring.';
+  }
+
+  // Names the strings that don't ring ({label, fret} from createStrumJudge's `dead`), with
+  // what to do about each kind: fretted ones need pressing, open ones are being touched.
+  function stringHint(dead) {
+    const open = dead.filter(d => d.fret === 0);
+    const fretted = dead.filter(d => d.fret > 0);
+    const sentences = [];
+    if (fretted.length) {
+      const names = joinWithAnd(fretted.map(d => `${d.label} string (fret ${d.fret})`));
+      const verb = fretted.length > 1 ? 'aren\'t' : 'isn\'t';
+      sentences.push(`${names} ${verb} ringing clearly. Press down firmly, just behind the fret.`);
+    }
+    if (open.length) {
+      const names = joinWithAnd(open.map(d => d.label));
+      const stringsVerb = open.length > 1 ? 's aren\'t' : ' isn\'t';
+      const pronoun = open.length > 1 ? 'them' : 'it';
+      sentences.push(`Open ${names} string${stringsVerb} ringing. A finger may be touching ${pronoun}.`);
+    }
+    const text = sentences.join(' ');
+    return text.charAt(0).toUpperCase() + text.slice(1);
+  }
+
+  // ======================================================================
   // Exports
   // ======================================================================
 
@@ -1336,7 +1369,7 @@
     median, upperMedian, joinWithAnd, STROKE_NAMES, changeWeight, pickNextChord,
     DAILY_GOAL_MINUTES, dayString, shiftDay, currentStreak, bestStreak, countPlayedMinute,
     saneDelay, soundDelayFrom, heardTimeFrom, TYPICAL_MIC_DELAY, metroPosition, metroSlotOfSound,
-    metroSlotsOver, strumScreen, clickDelayFrom, calibrationResult,
+    metroSlotsOver, strumScreen, clickDelayFrom, calibrationResult, noteHint, stringHint,
     MAX_SOUND_DELAY, STRUM_MISS_GRACE, strumRefractory, judgeStrums,
     createOnsetDetector, findToneStart, SLOTS_PER_BAR, COUNT_LABELS, onTimeWindow, classifyOffset, strumCoach,
     createLevelTracker, createStrumJudge, SETTLE_MS, STRING_RING_DB, bandPeakDb, localFloorDb, stringProminences,

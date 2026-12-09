@@ -121,9 +121,14 @@
   // Restarts the CSS "flash" animation on an element.
   // Reading offsetWidth forces a reflow, so re-adding the class starts the animation again.
   function restartFlash(el) {
-    el.classList.remove('flash');
+    restartAnimation(el, 'flash');
+  }
+
+  // Plays a CSS animation (set by `className`) again from the start.
+  function restartAnimation(el, className) {
+    el.classList.remove(className);
     void el.offsetWidth;
-    el.classList.add('flash');
+    el.classList.add(className);
   }
 
   // ===================================================================== audio engine
@@ -731,35 +736,151 @@
   })();
 
   // ===================================================================== chord practice
+  // ---- what the app hears while you play a chord (chord practice, one-minute changes)
+  // One bar per note name (the chord's own notes in the accent colour), a hint line saying
+  // what to fix, and with "Show detection details" on a technical line about the analysis.
+  // els: { notes, status, detail } elements.
+  function createChordView(els) {
+    let chord = null;
+    let peak = 0;             // loudest RMS of the current strum
+    let hints = {};           // hint text -> how many body frames suggested it
+    let hintStrum = -1;       // strum (onsetId) the collected hints belong to
+    let mutedStrum = -1;      // strum still ringing from before this chord: no hints for it
+    let lastMsgAt = 0;        // when the hint line last changed
+    let lastJudge = null;     // latest judge result, for the detail line
+    let detailAt = 0;         // when the detail line was last updated
+
+    const noteBars = [];
+    const noteCols = Music.NOTE_NAMES.map(name => {
+      const col = document.createElement('div');
+      col.className = 'note-col';
+      col.innerHTML = `<div class="note-bar"></div><span>${name}</span>`;
+      els.notes.appendChild(col);
+      noteBars.push(col.firstChild);
+      return col;
+    });
+
+    function status(text, kind = '') {
+      els.status.textContent = text;
+      els.status.className = 'status' + (kind ? ' ' + kind : '');
+    }
+
+    function forget() {
+      peak = 0;
+      hints = {};
+      lastMsgAt = 0;
+      lastJudge = null;
+    }
+
+    // "Show detection details": a technical line about what the app hears, 4x per second.
+    function detail(frame) {
+      const el = els.detail;
+      if (!state.prefs.showDetail) {
+        el.hidden = true;
+        return;
+      }
+      const now = performance.now();
+      if (now - detailAt < 250) return;
+      detailAt = now;
+      el.hidden = false;
+
+      const levelText = `level ${(frame.rms * 1000).toFixed(1)} / threshold ${(frame.gate * 1000).toFixed(1)}`;
+      if (!frame.loud) {
+        el.textContent = `${levelText} · too quiet, not listening`;
+        return;
+      }
+      const result = lastJudge;
+      if (!result || !frame.chroma) {
+        el.textContent = `${levelText} · listening…`;
+        return;
+      }
+      const parts = [levelText, `heard ${result.r.heard || '?'} ${Math.round(result.r.score * 100)}%`];
+      if (result.notesOk) parts.push('notes OK');
+      else if (result.r.missing.length) parts.push(`missing ${result.r.missing.join(', ')}`);
+      else parts.push('notes not steady yet');
+      if (result.strings.length) {
+        const perString = result.strings.map(s => {
+          const where = s.fret ? '(' + s.fret + ')' : '(o)';
+          const mark = s.ok ? '✓' : '✗';
+          return `${s.label}${where} ${mark}${s.median.toFixed(0)}`;
+        });
+        parts.push('strings: ' + perString.join(', ') + ` dB (needs ${Music.STRING_RING_DB})`);
+      }
+      el.textContent = parts.join(' · ');
+    }
+
+    return {
+      status,
+      // A new chord to play: mark its notes, forget the last one's hints. The last chord may
+      // still ring while you change; judged against the new chord it would "miss" notes, so
+      // hints wait for the next strum.
+      setChord(newChord) {
+        chord = newChord;
+        mutedStrum = hintStrum;
+        const tones = new Set(Music.chordNotesMidi(chord).map(Music.pitchClass));
+        noteCols.forEach((col, i) => col.classList.toggle('tone', tones.has(i)));
+        forget();
+      },
+      // Every frame: the note bars and the detail line.
+      show(frame) {
+        noteBars.forEach((bar, i) => {
+          const value = frame.chroma ? frame.chroma[i] : 0;
+          bar.style.height = Math.max(4, value * 100).toFixed(0) + '%';
+        });
+        detail(frame);
+      },
+      // Hints and the peak level belong to one strum: start over when the sound goes quiet
+      // or a new strum begins while the last one still rings. False while it's quiet.
+      track(frame) {
+        if (!frame.loud || !frame.chroma) {
+          peak = 0;
+          hints = {};
+          return false;
+        }
+        if (frame.onsetId !== hintStrum) {
+          hintStrum = frame.onsetId;
+          peak = 0;
+          hints = {};
+        }
+        peak = Math.max(peak, frame.rms);
+        return true;
+      },
+      // A judge result that isn't clean: collect the hint and show the most common one.
+      judged(frame, result) {
+        lastJudge = result;
+        if (result.clean || frame.onsetId === mutedStrum) return;
+        // Note hints come from the body of the strum (not the fading tail).
+        if (!result.r.ok && frame.rms >= peak * 0.3) {
+          const hint = Music.noteHint(result.r, chord.key);
+          hints[hint] = (hints[hint] || 0) + 1;
+        }
+        // Give the strum a moment before complaining, and don't change the message too often.
+        const now = performance.now();
+        if (result.bodyMs > 350 && now - lastMsgAt > 400) {
+          lastMsgAt = now;
+          if (result.dead.length) {
+            status(Music.stringHint(result.dead), 'warn');
+          } else {
+            const mostCommon = Object.entries(hints).sort((a, b) => b[1] - a[1])[0];
+            if (mostCommon) status(mostCommon[0], 'warn');
+          }
+        }
+      },
+    };
+  }
+
+  const STRUM_PROMPT = 'Strum the chord and let it ring.';
+  const MIC_PROMPT = 'Start the mic, then strum the chord.';
+
   const Practice = (() => {
     let current = null;       // chord being practised
     let count = 0;            // clean chords this session
     let recordedCount = 0;    // part of `count` already written to the history
     let locked = false;       // true after a clean chord, until the next one is shown
-    let lastMsgAt = 0;        // when the status hint last changed
     let order = 0;            // position in the list when not shuffling
-    let peak = 0;             // loudest RMS of the current sound
-    let hints = {};           // hint text -> how many body frames suggested it
-    let detailAt = 0;         // when the detail line was last updated
-    let lastJudge = null;     // latest judge result, for the detail line
-    let hintStrum = -1;       // strum (onsetId) the collected hints belong to
     const judge = strumJudge();
-
-    const STRUM_PROMPT = 'Strum the chord and let it ring.';
-    const MIC_PROMPT = 'Start the mic, then strum the chord.';
+    const view = createChordView({ notes: byId('pNotes'), status: byId('pStatus'), detail: byId('pDetail') });
     let nextTimer = null;     // pending move to the next chord after a clean one
-
-    // One bar per note name, showing what the app hears.
-    const noteCols = [];
-    const noteBars = [];
-    Music.NOTE_NAMES.forEach(name => {
-      const col = document.createElement('div');
-      col.className = 'note-col';
-      col.innerHTML = `<div class="note-bar"></div><span>${name}</span>`;
-      byId('pNotes').appendChild(col);
-      noteCols.push(col);
-      noteBars.push(col.firstChild);
-    });
 
     // ---- chord picker
     function renderPicker() {
@@ -798,15 +919,10 @@
       byId('pName').textContent = current.key;
       byId('pNote').textContent = current.note || NBSP;
       byId('pDiagram').innerHTML = diagram(current);
-      const shapePitchClasses = new Set(Music.chordNotesMidi(current).map(Music.pitchClass));
-      noteCols.forEach((col, i) => col.classList.toggle('tone', shapePitchClasses.has(i)));
-
+      view.setChord(current);
       locked = false;
       judge.reset();
-      peak = 0;
-      hints = {};
-      lastMsgAt = 0;
-      status(Engine.running ? STRUM_PROMPT : MIC_PROMPT);
+      view.status(Engine.running ? STRUM_PROMPT : MIC_PROMPT);
     }
 
     // Random (never the same chord twice in a row, common changes more likely) or in list order.
@@ -824,63 +940,17 @@
       show(key);
     }
 
-    // kind: '' | 'good' | 'warn'
-    function status(text, kind = '') {
-      const el = byId('pStatus');
-      el.textContent = text;
-      el.className = 'status' + (kind ? ' ' + kind : '');
-    }
-
     byId('pSkip').addEventListener('click', next);
 
     // ---- listening
     function onFrame(frame) {
       if (currentTab !== 'chords' || !current) return;
-      noteBars.forEach((bar, i) => {
-        const value = frame.chroma ? frame.chroma[i] : 0;
-        bar.style.height = Math.max(4, value * 100).toFixed(0) + '%';
-      });
-      detail(frame);
-      if (locked) return;
-      // Hints and the peak level belong to one strum: start over when the sound goes
-      // quiet or when a new strum begins while the last one still rings.
-      if (!frame.loud || !frame.chroma) {
-        peak = 0;
-        hints = {};
-        return;
-      }
-      if (frame.onsetId !== hintStrum) {
-        hintStrum = frame.onsetId;
-        peak = 0;
-        hints = {};
-      }
-      peak = Math.max(peak, frame.rms);
-
+      view.show(frame);
+      if (locked || !view.track(frame)) return;
       const result = judge.feed(frame, current);
       if (!result) return;
-      lastJudge = result;
-      if (result.clean) {
-        celebrateClean();
-        return;
-      }
-
-      // Note hints come from the body of the strum (not the fading tail); show the most common.
-      if (!result.r.ok && frame.rms >= peak * 0.3) {
-        const hint = hintFor(result.r);
-        hints[hint] = (hints[hint] || 0) + 1;
-      }
-
-      // Give the strum a moment before complaining, and don't change the message too often.
-      const now = performance.now();
-      if (result.bodyMs > 350 && now - lastMsgAt > 400) {
-        lastMsgAt = now;
-        if (result.dead.length) {
-          status(stringHint(result.dead), 'warn');
-        } else {
-          const mostCommon = Object.entries(hints).sort((a, b) => b[1] - a[1])[0];
-          if (mostCommon) status(mostCommon[0], 'warn');
-        }
-      }
+      view.judged(frame, result);
+      if (result.clean) celebrateClean();
     }
 
     function celebrateClean() {
@@ -890,74 +960,9 @@
       save();
       markDay();
       byId('pCount').textContent = count;
-      status(`Clean ${current.key}!`, 'good');
+      view.status(`Clean ${current.key}!`, 'good');
       restartFlash(document.querySelector('.practice'));
       nextTimer = setTimeout(next, 1100);
-    }
-
-    // Names the strings that don't ring, with what to do about each kind.
-    function stringHint(dead) {
-      const open = dead.filter(d => d.fret === 0);
-      const fretted = dead.filter(d => d.fret > 0);
-      const sentences = [];
-      if (fretted.length) {
-        const names = Music.joinWithAnd(fretted.map(d => `${d.label} string (fret ${d.fret})`));
-        const verb = fretted.length > 1 ? 'aren\'t' : 'isn\'t';
-        sentences.push(`${names} ${verb} ringing clearly. Press down firmly, just behind the fret.`);
-      }
-      if (open.length) {
-        const names = Music.joinWithAnd(open.map(d => d.label));
-        const stringsVerb = open.length > 1 ? 's aren\'t' : ' isn\'t';
-        const pronoun = open.length > 1 ? 'them' : 'it';
-        sentences.push(`Open ${names} string${stringsVerb} ringing. A finger may be touching ${pronoun}.`);
-      }
-      const text = sentences.join(' ');
-      return text.charAt(0).toUpperCase() + text.slice(1);
-    }
-
-    function hintFor(match) {
-      if (match.missing.length) return `Missing ${match.missing.join(' and ')}. Check that every string rings clearly.`;
-      if (match.heard && match.heard !== current.key) return `Sounds like ${match.heard}. Check your finger positions.`;
-      return 'Almost. Strum again and let it ring.';
-    }
-
-    // "Show detection details": a technical line about what the app hears, 4x per second.
-    function detail(frame) {
-      const el = byId('pDetail');
-      if (!state.prefs.showDetail) {
-        el.hidden = true;
-        return;
-      }
-      const now = performance.now();
-      if (now - detailAt < 250) return;
-      detailAt = now;
-      el.hidden = false;
-
-      const levelText = `level ${(frame.rms * 1000).toFixed(1)} / threshold ${(frame.gate * 1000).toFixed(1)}`;
-      if (!frame.loud) {
-        el.textContent = `${levelText} · too quiet, not listening`;
-        return;
-      }
-      const result = lastJudge;
-      if (!result || !frame.chroma) {
-        el.textContent = `${levelText} · listening…`;
-        return;
-      }
-
-      const parts = [levelText, `heard ${result.r.heard || '?'} ${Math.round(result.r.score * 100)}%`];
-      if (result.notesOk) parts.push('notes OK');
-      else if (result.r.missing.length) parts.push(`missing ${result.r.missing.join(', ')}`);
-      else parts.push('notes not steady yet');
-
-      if (result.strings.length) {
-        const perString = result.strings.map(s => {
-          const where = s.fret ? '(' + s.fret + ')' : '(o)';
-          const mark = s.ok ? '✓' : '✗';
-          return `${s.label}${where} ${mark}${s.median.toFixed(0)}`;
-        });
-        parts.push('strings: ' + perString.join(', ') + ` dB (needs ${Music.STRING_RING_DB})`);
-      }
-      el.textContent = parts.join(' · ');
     }
 
     Engine.listeners.add(onFrame);
@@ -965,7 +970,7 @@
     // The prompt says to start the mic until it runs; update it when the mic turns on or off.
     micListeners.add(() => {
       const prompting = [STRUM_PROMPT, MIC_PROMPT].includes(byId('pStatus').textContent);
-      if (current && !locked && prompting) status(Engine.running ? STRUM_PROMPT : MIC_PROMPT);
+      if (current && !locked && prompting) view.status(Engine.running ? STRUM_PROMPT : MIC_PROMPT);
     });
 
     tabHandlers.chords = () => {
@@ -973,7 +978,7 @@
         order = -1; // so next() starts at the first chord of the list
         next();
       } else if (!locked) {
-        status(Engine.running ? STRUM_PROMPT : MIC_PROMPT);
+        view.status(Engine.running ? STRUM_PROMPT : MIC_PROMPT);
       }
     };
 
@@ -1419,6 +1424,8 @@
 
     // ---- running
     const expectedKey = () => (run.expect ? run.b : run.a);
+    const view = createChordView({ notes: byId('oNotes'), status: byId('oStatus'), detail: byId('oDetail') });
+    const HIT_SHOWN_MS = 900; // how long "Clean C!" stays in the hint line after a chord counts
 
     async function start() {
       if (!(await startMic())) return;
@@ -1436,6 +1443,7 @@
       };
       byId('oCount').textContent = '0';
       setChord(expectedKey());
+      view.status('Get ready…');
       panel('run');
       run.raf = requestAnimationFrame(draw);
     }
@@ -1443,13 +1451,36 @@
     function setChord(key) {
       byId('oNow').textContent = key;
       byId('oDia').innerHTML = diagram(Music.CHORD_BY_KEY[key]);
+      view.setChord(Music.CHORD_BY_KEY[key]);
+    }
+
+    // A chord counted: a big blue "✓ C" pops up over the chord for a moment, the card lights
+    // up blue and the hint line says so, then the next chord's prompt comes back.
+    function showHit(key) {
+      const badge = byId('oHit');
+      badge.textContent = `✓ ${key}`;
+      restartAnimation(badge, 'show');
+      restartAnimation(byId('oRun'), 'hit');
+      restartAnimation(byId('oCount'), 'bump');
+      view.status(`Clean ${key}!`, 'good');
+      clearTimeout(run.hitTimer);
+      run.hitTimer = setTimeout(() => {
+        if (run && byId('oStatus').classList.contains('good')) view.status(STRUM_PROMPT);
+      }, HIT_SHOWN_MS);
     }
 
     function draw() {
       if (!run) return;
       const now = performance.now();
-      if (now < run.startAt) byId('oTimer').textContent = 'Ready… ' + Math.ceil((run.startAt - now) / 1000);
-      else byId('oTimer').textContent = Math.max(0, Math.ceil((run.endAt - now) / 1000)) + 's';
+      if (now < run.startAt) {
+        byId('oTimer').textContent = 'Ready… ' + Math.ceil((run.startAt - now) / 1000);
+      } else {
+        byId('oTimer').textContent = Math.max(0, Math.ceil((run.endAt - now) / 1000)) + 's';
+        if (!run.started) {
+          run.started = true;
+          view.status(STRUM_PROMPT);
+        }
+      }
       if (now >= run.endAt) {
         finish();
         return;
@@ -1458,10 +1489,14 @@
     }
 
     function onFrame(frame) {
-      if (!run || currentTab !== 'drills' || performance.now() < run.startAt) return;
+      if (!run || currentTab !== 'drills') return;
+      view.show(frame);
+      if (performance.now() < run.startAt || !view.track(frame)) return;
       const key = expectedKey();
       const result = run.judge.feed(frame, Music.CHORD_BY_KEY[key]);
-      if (result && result.clean) {
+      if (!result) return;
+      view.judged(frame, result);
+      if (result.clean) {
         const now = performance.now();
         (run.times[key] = run.times[key] || []).push((now - run.lastChange) / 1000);
         run.lastChange = now;
@@ -1473,7 +1508,7 @@
         markDay();
         byId('oCount').textContent = run.count;
         setChord(expectedKey());
-        restartFlash(byId('oRun'));
+        showHit(key);
       }
     }
     Engine.listeners.add(onFrame);
@@ -1524,6 +1559,7 @@
     function halt() {
       if (!run) return;
       cancelAnimationFrame(run.raf);
+      clearTimeout(run.hitTimer);
       run = null;
     }
 
@@ -1854,7 +1890,8 @@
     Engine.listeners.add(onFrame);
 
     // ---- debug recording
-    const CAPTURE_MAX_SECONDS = 300;
+    // Long enough for the longest session: 64 bars at 40 BPM is 6.4 minutes plus the count-in.
+    const CAPTURE_MAX_SECONDS = 400;
 
     function captureAudio(data, endTime) {
       const capture = run.capture;
@@ -2494,7 +2531,7 @@
   byId('sDetail').addEventListener('change', e => {
     state.prefs.showDetail = e.target.checked;
     save();
-    if (!e.target.checked) byId('pDetail').hidden = true;
+    if (!e.target.checked) ['pDetail', 'oDetail'].forEach(id => { byId(id).hidden = true; });
   });
 
   // ---- reset progress (keeps the settings)

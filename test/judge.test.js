@@ -180,5 +180,31 @@ check('quiet frames are not judged', judgeStrum(Music.createStrumJudge(), 'C', n
   check('a quiet tail frame adds no string samples', tail.strings.every(s => s.frames === 1), true);
 }
 
+// ---------------------------------------------------------------- hints
+console.log('\nHints (chord practice and one-minute changes)');
+check('missing notes are named', Music.noteHint({ missing: ['E', 'G'], heard: 'C' }, 'C'),
+  'Missing E and G. Check that every string rings clearly.');
+check('another chord heard', Music.noteHint({ missing: [], heard: 'Am' }, 'C'), 'Sounds like Am. Check your finger positions.');
+check('right chord, not steady yet', Music.noteHint({ missing: [], heard: 'C' }, 'C'), 'Almost. Strum again and let it ring.');
+check('nothing recognised', Music.noteHint({ missing: [], heard: null }, 'C'), 'Almost. Strum again and let it ring.');
+check('one fretted string', Music.stringHint([{ label: 'B', fret: 1 }]),
+  'B string (fret 1) isn\'t ringing clearly. Press down firmly, just behind the fret.');
+check('two fretted strings', Music.stringHint([{ label: 'A', fret: 3 }, { label: 'D', fret: 2 }]),
+  'A string (fret 3) and D string (fret 2) aren\'t ringing clearly. Press down firmly, just behind the fret.');
+check('one open string', Music.stringHint([{ label: 'high E', fret: 0 }]),
+  'Open high E string isn\'t ringing. A finger may be touching it.');
+check('two open strings', Music.stringHint([{ label: 'G', fret: 0 }, { label: 'high E', fret: 0 }]),
+  'Open G and high E strings aren\'t ringing. A finger may be touching them.');
+check('fretted and open together', Music.stringHint([{ label: 'B', fret: 1 }, { label: 'G', fret: 0 }]),
+  'B string (fret 1) isn\'t ringing clearly. Press down firmly, just behind the fret. ' +
+  'Open G string isn\'t ringing. A finger may be touching it.');
+{
+  // The judge's own result feeds the hint: C with the G string muted names the G string.
+  const result = last(judgeStrum(Music.createStrumJudge(), 'C', notesOf('C', [-1, 3, 2, -1, 1, 0]), 800));
+  check('hint for a real muted string', Music.stringHint(result.dead), 'Open G string isn\'t ringing. A finger may be touching it.');
+  const wrong = last(judgeStrum(Music.createStrumJudge(), 'C', notesOf('Am'), 800));
+  check('hint for the wrong chord', Music.noteHint(wrong.r, 'C').startsWith('Sounds like Am') || Music.noteHint(wrong.r, 'C').startsWith('Missing'), true);
+}
+
 console.log(`\n${fail ? fail + ' failures' : 'all passed'}`);
 process.exit(fail ? 1 : 0);

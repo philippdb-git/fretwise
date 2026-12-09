@@ -96,7 +96,7 @@
           </div>
           <div class="stepper">
             <span class="lbl">Changes</span>
-            <select id="mRounds"><option>8</option><option selected>16</option><option>32</option></select>
+            <select id="mRounds"><option>8</option><option selected>16</option><option>32</option><option>64</option></select>
           </div>
         </div>
         <button class="btn primary wide" id="mStart" type="button">Start drill</button>
@@ -137,7 +137,11 @@
         <div class="run-chords one">
           <div class="now"><div class="eyebrow">Play</div><div class="chord-name huge" id="oNow">–</div></div>
           <div class="diagram" id="oDia"></div>
+          <div class="hit-badge" id="oHit" aria-hidden="true"></div>
         </div>
+        <div id="oStatus" class="status" role="status">Strum the chord and let it ring.</div>
+        <div class="notes" id="oNotes" aria-hidden="true"></div>
+        <p class="detail" id="oDetail" hidden></p>
         <div class="big-stat"><span id="oCount">0</span><small>changes</small></div>
       </div>
       <div id="oDone" class="card done" hidden>
@@ -171,7 +175,7 @@
         </div>
         <div class="stepper">
           <span class="lbl">Bars</span>
-          <select id="sgBars"><option>4</option><option selected>8</option><option>16</option></select>
+          <select id="sgBars"><option>4</option><option selected>8</option><option>16</option><option>32</option><option>64</option></select>
         </div>
       </div>
       <button class="btn primary wide" id="sgStart" type="button">Start strumming</button>
