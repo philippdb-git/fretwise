@@ -1,0 +1,125 @@
+// Replays a chord session recording: node tools/chord_replay.js <fretwise-chords-*.wav> [...]
+//
+// With "Show detection details" on, Chord practice ("Save recording"), the one-minute changes
+// and perfect fast changes, and the metronome drill (results screens) save everything the mic
+// heard, with an extra "fwdb" chunk (JSON) holding which chord was expected when ('chord'
+// events) and the app's verdict for every strum.
+//
+// This runs the audio through the same level tracker and strum judge as the app, frame by
+// frame (one every 40 ms, FFT 16384), and prints every strum:
+//   time · expected chord · replay verdict · the app's verdict · notes heard (score, missing)
+//   · every string's prominence (dB, needs STRING_RING_DB) · muted strings (dB, ring from
+//   MUTED_RING_DB) · loudness against the threshold
+// and per chord: strums, clean ones (replay and app).
+//
+// FRETWISE_SENS=auto|1..10 judges with another mic sensitivity than the recording's.
+const path = require('path');
+const Music = require('../music.js');
+const { readWav } = require('./wav.js');
+const { N, spectrumDb } = require('./spectrum.js');
+
+const HOP_MS = 40;
+const RMS_WINDOW = 2048;
+
+function readSession(file) {
+  const { x, rate, chunks } = readWav(file);
+  if (!chunks.fwdb) throw new Error('not a Fretwise recording: ' + file);
+  return { x, rate, info: JSON.parse(chunks.fwdb.toString('utf8')) };
+}
+
+const fmt = (value, digits = 0) => (value == null ? '–' : value.toFixed(digits));
+
+function replay(file) {
+  const { x, rate, info } = readSession(file);
+  const sens = process.env.FRETWISE_SENS ? (process.env.FRETWISE_SENS === 'auto' ? 'auto' : +process.env.FRETWISE_SENS) : info.sensitivity;
+  const timeOf = sample => info.captureStartTime + sample / rate;
+  const chordEvents = info.events.filter(e => e.type === 'chord').sort((a, b) => a.t - b.t);
+  const expectedAt = t => {
+    let key = chordEvents.length ? chordEvents[0].key : null;
+    for (const e of chordEvents) if (e.t <= t) key = e.key;
+    return key;
+  };
+
+  console.log(`\n=== ${path.basename(file)}`);
+  console.log(`${info.mode || info.kind} · chords ${info.chords.join(', ')} · ${(x.length / rate).toFixed(1)} s of audio · ` +
+    `sensitivity ${sens}${sens !== info.sensitivity ? ` (recorded with ${info.sensitivity})` : ''} · app ${info.appVersion || '?'}`);
+
+  const levels = Music.createLevelTracker();
+  const judge = Music.createStrumJudge();
+  const hop = Math.round(rate * HOP_MS / 1000);
+  const strums = []; // {onsetId, start, chord, last, peak, gate}
+  let current = null, judgedKey = null;
+
+  for (let end = RMS_WINDOW, t = 0; end <= x.length; end += hop, t += HOP_MS) {
+    let sum = 0;
+    for (let i = end - RMS_WINDOW; i < end; i++) sum += x[i] * x[i];
+    const rms = Math.sqrt(sum / RMS_WINDOW);
+    const audioTime = timeOf(end);
+    const key = expectedAt(audioTime);
+    const chord = Music.CHORD_BY_KEY[key];
+    const level = levels.update(rms, t, sens);
+    const frame = { loud: level.loud, rms, dt: HOP_MS, sinceOnset: level.sinceOnset, onsetId: level.onsetId, gate: level.gate };
+    if (level.loud && chord) {
+      const db = spectrumDb(x, end);
+      frame.chroma = Music.chromaFromSpectrum(db, rate, N);
+      frame.spectrum = { db, sampleRate: rate, fftSize: N };
+    }
+    if (key !== judgedKey) {
+      judgedKey = key;
+      judge.reset();
+    }
+    if (level.loud && (!current || current.onsetId !== level.onsetId)) {
+      current = { onsetId: level.onsetId, start: audioTime, chord: key, last: null, clean: false, peak: 0, gate: level.gate };
+      strums.push(current);
+    }
+    if (!chord || !current) continue;
+    if (level.loud) current.peak = Math.max(current.peak, rms);
+    const result = judge.feed(frame, chord);
+    if (result && current.onsetId === level.onsetId) {
+      current.last = result;
+      if (result.clean) current.clean = true;
+    }
+  }
+
+  // The app's verdict for a strum: its logged strum that ended soonest after this one began.
+  const appStrums = info.strums || [];
+  const appVerdict = strum => {
+    const next = strums[strums.indexOf(strum) + 1];
+    const until = next ? next.start : Infinity;
+    const logged = appStrums.filter(a => a.chord === strum.chord && a.t >= strum.start && a.t < until + 0.5);
+    if (!logged.length) return null;
+    return logged.some(a => a.clean) ? 'clean' : 'no';
+  };
+
+  const t0 = info.captureStartTime;
+  const perChord = {};
+  console.log('\n   time  chord      replay app    notes heard (score) missing   strings dB (≥' + Music.STRING_RING_DB + ')   muted dB (<' + Music.MUTED_RING_DB + ')   level/gate');
+  strums.forEach(strum => {
+    const r = strum.last;
+    const real = strum.peak >= strum.gate * 4;
+    if (!r || !real) return; // nothing judged (too short or quiet), or a fading tail
+    const app = appVerdict(strum);
+    const chord = Music.CHORD_BY_KEY[strum.chord];
+    const stats = perChord[strum.chord] || (perChord[strum.chord] = { strums: 0, clean: 0, appClean: 0 });
+    stats.strums++;
+    if (strum.clean) stats.clean++;
+    if (app === 'clean') stats.appClean++;
+    const strings = r.strings.map(s => `${Music.STRING_LABELS[s.string]}${s.ok ? '' : '✗'}${fmt(s.median)}`).join(' ');
+    const muted = (r.muted || []).map(m => `${m.label}${m.ringing ? '✗' : ''}${fmt(m.median)}`).join(' ') || '–';
+    const notes = `${r.notesOk ? 'ok' : '--'} ${r.r.heard || '?'} (${fmt(r.r.score, 2)})${r.r.missing.length ? ' missing ' + r.r.missing.join(',') : ''}`;
+    console.log(`${fmt(strum.start - t0, 1).padStart(7)}  ${chord.chip.padEnd(10)} ${(strum.clean ? 'CLEAN' : 'no').padEnd(6)} ${(app || '?').padEnd(6)} ` +
+      `${notes.padEnd(30)} ${strings.padEnd(36)} ${muted.padEnd(16)} ${fmt(strum.peak / strum.gate, 1)}×`);
+  });
+
+  console.log('\nper chord: strums judged, clean in the replay, clean in the app');
+  Object.entries(perChord).forEach(([key, s]) => {
+    console.log(`  ${Music.CHORD_BY_KEY[key].chip.padEnd(12)} ${String(s.strums).padStart(3)} strums · replay ${s.clean} clean · app ${s.appClean} clean`);
+  });
+}
+
+const files = process.argv.slice(2);
+if (!files.length) {
+  console.log('usage: node tools/chord_replay.js <fretwise-chords-*.wav> [...]');
+  process.exit(1);
+}
+files.forEach(replay);

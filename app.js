@@ -19,6 +19,9 @@
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
   // Non-breaking space: an "empty" text line that still keeps its height in the layout.
   const NBSP = '\u00a0';
+  // Shown in session recordings, so a replay knows which version judged them (keep in step
+  // with VERSION in sw.js).
+  const APP_VERSION = 'v32';
 
   // ===================================================================== storage
   // Everything is kept in one localStorage entry. The shape (field names) must stay
@@ -280,7 +283,8 @@
       if (loud && this.mode === 'pitch') {
         frame.pitch = Music.yin(buf.subarray(buf.length - PITCH_WINDOW), sampleRate);
       }
-      if (this.mode === 'samples' || this.wantSamples) {
+      // Raw samples: for strum timing, and for session recordings (detection details on).
+      if (this.mode === 'samples' || this.wantSamples || (state.prefs.showDetail && this.mode === 'chroma')) {
         // The analyser holds the newest fftSize samples, ending at about currentTime. Hand out
         // only the ones not handed out before (all of them after a long gap).
         const endTime = audioTime;
@@ -509,6 +513,155 @@
     return parts.join('');
   }
 
+  // ===================================================================== session recordings
+  // With "Show detection details" on, chord practice and the drills record what the mic hears,
+  // plus which chord was expected when and the app's verdict for every strum, so a session
+  // where the app didn't recognize chords can be replayed exactly (tools/chord_replay.js).
+  // Saved as one WAV (16-bit mono) with the details as JSON in an extra "fwdb" chunk, which
+  // audio players ignore.
+
+  // A WAV file: 16-bit mono samples (chunks of Int16Array or Float32Array) and `info` as JSON.
+  function wavBlob(sampleRate, info, chunks) {
+    const json = new TextEncoder().encode(JSON.stringify(info));
+    const jsonPadded = json.length + (json.length & 1);
+    const samples = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+    const dataBytes = samples * 2;
+    const buffer = new ArrayBuffer(12 + 24 + 8 + jsonPadded + 8 + dataBytes);
+    const view = new DataView(buffer);
+    let pos = 0;
+    const text = str => {
+      for (const ch of str) view.setUint8(pos++, ch.charCodeAt(0));
+    };
+    const u32 = value => {
+      view.setUint32(pos, value, true);
+      pos += 4;
+    };
+    const u16 = value => {
+      view.setUint16(pos, value, true);
+      pos += 2;
+    };
+    text('RIFF'); u32(buffer.byteLength - 8); text('WAVE');
+    text('fmt '); u32(16); u16(1); u16(1); u32(sampleRate); u32(sampleRate * 2); u16(2); u16(16);
+    text('fwdb'); u32(json.length);
+    new Uint8Array(buffer, pos, json.length).set(json);
+    pos += jsonPadded;
+    text('data'); u32(dataBytes);
+    chunks.forEach(chunk => {
+      const isInt = chunk instanceof Int16Array;
+      for (let i = 0; i < chunk.length; i++) {
+        view.setInt16(pos, isInt ? chunk[i] : Math.round(clamp(chunk[i], -1, 1) * 32767), true);
+        pos += 2;
+      }
+    });
+    return new Blob([buffer], { type: 'audio/wav' });
+  }
+
+  // Downloads `blob` as `name` and says so.
+  function downloadBlob(name, blob) {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    toast(`Saved ${name}`);
+  }
+
+  // "20261210-153012" for file names.
+  function fileStamp(date = new Date()) {
+    const pad = n => String(n).padStart(2, '0');
+    return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-` +
+      `${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
+  }
+
+  // Chord keys made safe for a file name: '#' -> 's', '/' -> 'on' ("D/F#" -> "DonFs").
+  const fileSafeKey = key => key.replace(/#/g, 's').replace(/\//g, 'on').replace(/[^A-Za-z0-9-]/g, '');
+
+  // Keeps the last `maxSeconds` of mic audio (16-bit, about 5.8 MB per minute at 48 kHz) and a
+  // log of events ({t, type, ...}: 'chord' when the expected chord changes, 'clean', ...) and of
+  // every finished strum. Times are AudioContext seconds, like the samples' times.
+  const RECORDING_SECONDS = 300;
+  function createSessionRecorder(maxSeconds = RECORDING_SECONDS) {
+    const chunks = [];
+    let samples = 0;
+    let startTime = null; // AudioContext time of the oldest kept sample
+    const events = [];
+    const strums = [];
+    const now = () => (Engine.ctx ? Engine.ctx.currentTime : 0);
+    return {
+      // Mic samples from a frame ({data, endTime}).
+      add(frameSamples) {
+        if (!frameSamples || !frameSamples.data.length) return;
+        const { data, endTime } = frameSamples;
+        const sampleRate = Engine.ctx.sampleRate;
+        if (startTime == null) startTime = endTime - data.length / sampleRate;
+        const chunk = new Int16Array(data.length);
+        for (let i = 0; i < data.length; i++) chunk[i] = Math.round(clamp(data[i], -1, 1) * 32767);
+        chunks.push(chunk);
+        samples += chunk.length;
+        while (samples > maxSeconds * sampleRate && chunks.length > 1) {
+          const old = chunks.shift();
+          samples -= old.length;
+          startTime += old.length / sampleRate;
+        }
+      },
+      event(type, extra = {}) {
+        events.push({ t: now(), type, ...extra });
+      },
+      // A finished strum (see strumJudge's onStrum).
+      strum(chord, result, { peak, gate, real }) {
+        const round = value => Math.round(value * 10) / 10;
+        strums.push({
+          t: now(),
+          chord: chord.key,
+          real,
+          clean: result.clean,
+          notesOk: result.notesOk,
+          heard: result.r.heard,
+          score: Math.round(result.r.score * 1000) / 1000,
+          missing: result.r.missing,
+          enough: result.enough,
+          bodyMs: Math.round(result.bodyMs),
+          strings: result.strings.map(x => [x.string, round(x.median)]),
+          muted: (result.muted || []).map(x => [x.string, round(x.median)]),
+          dead: result.dead.map(x => x.label),
+          ringing: (result.ringing || []).map(x => x.label),
+          peak: Math.round(peak * 1e5) / 1e5,
+          gate: Math.round(gate * 1e5) / 1e5,
+        });
+      },
+      get seconds() {
+        return Engine.ctx ? samples / Engine.ctx.sampleRate : 0;
+      },
+      // The WAV with the details; `info` adds what the mode knows (kind, chords, ...).
+      blob(info) {
+        const sampleRate = Engine.ctx.sampleRate;
+        const from = startTime == null ? 0 : startTime;
+        return wavBlob(sampleRate, {
+          version: 1,
+          sampleRate,
+          captureStartTime: startTime,
+          sensitivity: micSensitivity(),
+          appVersion: APP_VERSION,
+          ...info,
+          // Events before the kept audio still matter for the first chord: keep the last one.
+          events: events.filter((e, i) => e.t >= from || (e.type === 'chord' && !events.slice(i + 1).some(n => n.type === 'chord' && n.t < from))),
+          strums: strums.filter(x => x.t >= from),
+        }, chunks);
+      },
+      save(kind, keys, info = {}) {
+        if (!samples) {
+          toast('Nothing recorded yet: the mic needs to be on.');
+          return;
+        }
+        const name = `fretwise-${kind}-${fileStamp()}-${keys.map(fileSafeKey).join('_')}.wav`;
+        downloadBlob(name, this.blob({ kind, chords: keys, ...info }));
+      },
+    };
+  }
+
   // ===================================================================== shared UI and judging helpers
 
   // Fills `container` with one toggle button per key, labelled with the key unless
@@ -572,7 +725,9 @@
 
   // Per-strum chord judging lives in music.js so the offline tests run the same code.
   // Each finished strum is also recorded for the weak-spot statistics (see recordStrum).
-  function strumJudge() {
+  // onStrum(chord, result, {peak, gate, real}): optional, called for every finished strum with
+  // its last judgement (session recordings log them).
+  function strumJudge(onStrum) {
     const judge = Music.createStrumJudge();
     let strumId = -1;        // onsetId of the strum being judged
     let lastResult = null;   // latest judgement of that strum
@@ -586,10 +741,12 @@
     const REAL_STRUM_OVER_GATE = 4; // about 12 dB
 
     function recordFinishedStrum() {
-      if (lastResult && strumPeak >= strumGate * REAL_STRUM_OVER_GATE) {
+      const real = strumPeak >= strumGate * REAL_STRUM_OVER_GATE;
+      if (lastResult && real) {
         recordStrum(lastChord, lastResult);
         notePlaying();
       }
+      if (lastResult && onStrum) onStrum(lastChord, lastResult, { peak: strumPeak, gate: strumGate, real });
       lastResult = null;
     }
 
@@ -947,7 +1104,9 @@
     let recordedCount = 0;    // part of `count` already written to the history
     let locked = false;       // true after a clean chord, until the next one is shown
     let order = 0;            // position in the list when not shuffling
-    const judge = strumJudge();
+    // Session recording (detection details on): the last 5 minutes, saved with "Save recording".
+    let recorder = null;
+    const judge = strumJudge((chord, result, extra) => { if (recorder) recorder.strum(chord, result, extra); });
     const view = createChordView({ notes: byId('pNotes'), status: byId('pStatus'), detail: byId('pDetail') });
     let nextTimer = null;     // pending move to the next chord after a clean one
 
@@ -985,6 +1144,7 @@
     // ---- showing a chord
     function show(key) {
       current = Music.CHORD_BY_KEY[key];
+      if (recorder) recorder.event('chord', { key });
       byId('pName').textContent = current.name;
       const gripName = current.chip !== current.name && !(current.note || '').startsWith(current.chip) ? current.chip : '';
       byId('pNote').textContent = [gripName, Music.chordNote(current)].filter(Boolean).join('. ') || NBSP;
@@ -1015,6 +1175,13 @@
     // ---- listening
     function onFrame(frame) {
       if (currentTab !== 'chords' || !current) return;
+      if (state.prefs.showDetail && frame.samples) {
+        if (!recorder) {
+          recorder = createSessionRecorder();
+          recorder.event('chord', { key: current.key });
+        }
+        recorder.add(frame.samples);
+      }
       view.show(frame);
       if (locked || !view.track(frame)) return;
       const result = judge.feed(frame, current);
@@ -1024,6 +1191,7 @@
     }
 
     function celebrateClean() {
+      if (recorder) recorder.event('clean', { key: current.key });
       locked = true;
       count++;
       state.clean++;
@@ -1043,7 +1211,18 @@
       if (current && !locked && prompting) view.status(Engine.running ? STRUM_PROMPT : MIC_PROMPT);
     });
 
+    // "Save recording" shows while detection details are on.
+    const showSaveButton = () => { byId('pSave').hidden = !state.prefs.showDetail; };
+    byId('pSave').addEventListener('click', () => {
+      if (!recorder) {
+        toast('Nothing recorded yet: start the mic and strum.');
+        return;
+      }
+      recorder.save('chords', state.prefs.practice, { mode: 'practice' });
+    });
+
     tabHandlers.chords = () => {
+      showSaveButton();
       if (!current) {
         order = -1; // so next() starts at the first chord of the list
         next();
@@ -1354,13 +1533,14 @@
         t0: ctx.currentTime + 0.35,      // AudioContext time of the first beat
         nextBeat: 0,                     // next beat to schedule a click for
         results: new Array(state.prefs.rounds).fill(null), // per slot: null (open), true, false
-        judge: strumJudge(),
+        judge: strumJudge((chord, result, extra) => { if (run && run.recorder) run.recorder.strum(chord, result, extra); }),
         judgeSlot: -1,                   // slot the judge is currently listening for
         key: seqKey(),
         // A chord is heard this long after its click: the phone's sound delay plus the analysis.
         // The delay is measured again from the count-in clicks (useClickDelay).
         soundDelay: soundDelay(),
         countInShown: false,             // next-chord diagram drawn for the count-in
+        recorder: state.prefs.showDetail ? createSessionRecorder(600) : null, // detection details on
         // Strum timing: one down-strum expected on every click, judged like in the strumming
         // tab with one slot per click (a strum belongs to the nearest click, so even a very late
         // strum counts as late, not as an extra strum between clicks).
@@ -1464,16 +1644,19 @@
     function onFrame(frame) {
       if (!run || currentTab !== 'drills') return;
       if (frame.samples) hearStrums(frame.samples);
+      if (run.recorder) run.recorder.add(frame.samples);
       // Which slot this sound belongs to, allowing for the sound delay and the analysis.
       const slot = Music.metroSlotOfSound({ ...run, time: frame.time });
       if (slot < 0 || run.results[slot] !== null) return;
       if (slot !== run.judgeSlot) {
         run.judgeSlot = slot;
         run.judge.reset();
+        if (run.recorder) run.recorder.event('chord', { key: run.order[slot], slot });
       }
       const chord = Music.CHORD_BY_KEY[run.order[slot]];
       const result = run.judge.feed(frame, chord);
       if (result && result.clean) {
+        if (run.recorder) run.recorder.event('clean', { key: chord.key, slot });
         run.results[slot] = true;
         run.resEls[slot].classList.add('ok');
         run.judge.reset();
@@ -1563,6 +1746,8 @@
       judgeTiming(Infinity); // the last strums get a verdict too
       const finished = run;
       halt();
+      lastRecorder = finished.recorder ? { recorder: finished.recorder, finished } : null;
+      byId('mSave').hidden = !lastRecorder;
       const score = finished.results.filter(Boolean).length;
       // Compared as a share, since drills of 8, 16 or 32 changes share one best.
       const prev = state.metro[finished.key];
@@ -1622,6 +1807,12 @@
     byId('mAgain').addEventListener('click', () => {
       panel('setup');
       renderSetup();
+    });
+    let lastRecorder = null; // the finished drill's session recording (detection details on)
+    byId('mSave').addEventListener('click', () => {
+      if (!lastRecorder) return;
+      const { recorder, finished } = lastRecorder;
+      recorder.save('metro', [...new Set(finished.order)], { mode: 'metronome', bpm: finished.bpm || state.prefs.bpm, order: finished.order, results: finished.results });
     });
     renderSetup();
     return { stop, renderSetup, testRun: () => run }; // testRun: for the test harness only
@@ -1762,7 +1953,7 @@
         minutes,
         expect: Math.random() < 0.5 ? 0 : 1, // 0 = waiting for a, 1 = waiting for b
         count: 0,
-        judge: strumJudge(),
+        judge: strumJudge((chord, result, extra) => { if (run && run.recorder) run.recorder.strum(chord, result, extra); }),
         startAt: performance.now() + COUNTDOWN_MS,
         endAt: performance.now() + (COUNTDOWN_MS + minutes * DRILL_MS),
         lastChange: performance.now() + COUNTDOWN_MS,
@@ -1773,6 +1964,7 @@
         prevKey: null,      // the last clean chord (null before the first one)
         ringingOnset: null, // its strum, still ringing after the change
         changes: [],        // [{from, to, grade, problems, changeSec, cleanSec}]
+        recorder: state.prefs.showDetail ? createSessionRecorder(600) : null, // detection details on
       };
       byId('oCount').textContent = '0';
       byId('oCountLabel').textContent = pfc ? 'changes · 0 perfect' : 'changes';
@@ -1813,6 +2005,7 @@
     }
 
     function setChord(key) {
+      if (run && run.recorder) run.recorder.event('chord', { key });
       byId('oNow').textContent = chordName(key);
       byId('oDia').innerHTML = diagram(Music.CHORD_BY_KEY[key]);
       view.setChord(Music.CHORD_BY_KEY[key]);
@@ -1865,6 +2058,7 @@
 
     function onFrame(frame) {
       if (!run || currentTab !== 'drills') return;
+      if (run.recorder) run.recorder.add(frame.samples);
       view.show(frame);
       if (performance.now() < run.startAt || !view.track(frame)) return;
       const key = expectedKey();
@@ -1876,6 +2070,7 @@
       view.judged(frame, result);
       if (run.pfc && result.enough && frame.onsetId !== run.ringingOnset) renderDots(result, chord);
       if (result.clean) {
+        if (run.recorder) run.recorder.event('clean', { key });
         (run.times[key] = run.times[key] || []).push((now - run.lastChange) / 1000);
         run.lastChange = now;
         let change = null;
@@ -1915,6 +2110,8 @@
     function finish() {
       const finished = run;
       halt();
+      lastRecorder = finished.recorder ? { recorder: finished.recorder, finished } : null;
+      byId('oSave').hidden = !lastRecorder;
       if (finished.pfc) {
         finishPfc(finished);
         return;
@@ -2063,6 +2260,12 @@
     byId('oAgain').addEventListener('click', () => {
       panel('setup');
       renderSetup();
+    });
+    let lastRecorder = null; // the finished drill's session recording (detection details on)
+    byId('oSave').addEventListener('click', () => {
+      if (!lastRecorder) return;
+      const { recorder, finished } = lastRecorder;
+      recorder.save(finished.pfc ? 'pfc' : 'minute', [finished.a, finished.b], { mode: finished.pfc ? 'pfc' : 'minute', changes: finished.changes });
     });
     renderSetup();
     return { stop, renderSetup, testRun: () => run }; // testRun: for the test harness only
@@ -2332,8 +2535,7 @@
       capture.samples += data.length;
     }
 
-    // One WAV file (16-bit mono) with the session details as JSON in an extra "fwdb" chunk,
-    // which audio players ignore. tools/strum_replay.js reads both.
+    // One WAV file with the session details (see wavBlob). tools/strum_replay.js reads both.
     function debugWav(finished) {
       const capture = finished.capture;
       const sampleRate = Engine.ctx.sampleRate;
@@ -2361,53 +2563,12 @@
         baseLatency: Engine.ctx.baseLatency || null,
         sensitivity: micSensitivity(),
       };
-      const json = new TextEncoder().encode(JSON.stringify(info));
-      const jsonPadded = json.length + (json.length & 1);
-      const dataBytes = capture.samples * 2;
-      const buffer = new ArrayBuffer(12 + 24 + 8 + jsonPadded + 8 + dataBytes);
-      const view = new DataView(buffer);
-      let pos = 0;
-      const text = str => {
-        for (const ch of str) view.setUint8(pos++, ch.charCodeAt(0));
-      };
-      const u32 = value => {
-        view.setUint32(pos, value, true);
-        pos += 4;
-      };
-      const u16 = value => {
-        view.setUint16(pos, value, true);
-        pos += 2;
-      };
-      text('RIFF'); u32(buffer.byteLength - 8); text('WAVE');
-      text('fmt '); u32(16); u16(1); u16(1); u32(sampleRate); u32(sampleRate * 2); u16(2); u16(16);
-      text('fwdb'); u32(json.length);
-      new Uint8Array(buffer, pos, json.length).set(json);
-      pos += jsonPadded;
-      text('data'); u32(dataBytes);
-      capture.chunks.forEach(chunk => {
-        for (let i = 0; i < chunk.length; i++) {
-          view.setInt16(pos, Math.round(clamp(chunk[i], -1, 1) * 32767), true);
-          pos += 2;
-        }
-      });
-      return new Blob([buffer], { type: 'audio/wav' });
+      return wavBlob(sampleRate, info, capture.chunks);
     }
 
     function saveDebugRecording(finished) {
       if (!finished || !finished.capture) return;
-      const now = new Date();
-      const pad = n => String(n).padStart(2, '0');
-      const name = `fretwise-strum-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-` +
-        `${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.wav`;
-      const url = URL.createObjectURL(debugWav(finished));
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = name;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 10000);
-      toast(`Saved ${name}`);
+      downloadBlob(`fretwise-strum-${fileStamp()}.wav`, debugWav(finished));
     }
 
     // The delay measured from the count-in clicks (see createClickListener).
@@ -2953,6 +3114,7 @@
     state.prefs.showDetail = e.target.checked;
     save();
     if (!e.target.checked) ['pDetail', 'oDetail'].forEach(id => { byId(id).hidden = true; });
+    byId('pSave').hidden = !e.target.checked;
   });
 
   // ---- reset progress (keeps the settings)
