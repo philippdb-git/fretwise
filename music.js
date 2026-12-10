@@ -1100,8 +1100,12 @@
   function onTimeWindow(eighth) {
     return Math.min(0.08, eighth * 0.3);
   }
-  function classifyOffset(offset, eighth) {
-    const window = onTimeWindow(eighth);
+  // The metronome drill is more lenient: one strum per click, the focus is on the chords, so
+  // within ±150 ms counts as on time (a quarter of a beat at fast tempos).
+  function drillOnTimeWindow(beatDur) {
+    return Math.min(0.15, beatDur * 0.25);
+  }
+  function classifyOffset(offset, eighth, window = onTimeWindow(eighth)) {
     if (Math.abs(offset) <= window) return 'ontime';
     return offset < 0 ? 'early' : 'late';
   }
@@ -1125,19 +1129,22 @@
   //   expects: one character per slot of the whole session ('D', 'U' or '-')
   //   start:   time of slot 0; eighth: slot length; latency: sound delay taken off every strum
   //   now:     current time, for marking strums not heard (Infinity at the end of a session)
+  //   onTime:  optional on-time window (s), default onTimeWindow(eighth)
   // A strum belongs to the nearest slot. A strum on an empty slot is extra. When two strums
   // land on one slot, the one closer to the beat counts and the other is extra (lenient: an
   // early graze of the strings doesn't spoil the strum that was on time).
   // Returns { slots: [{expect, result, offset}], judged: [{result, offset}] for each strum
   // inside the session (in order; offset null for extras), extras, misses }.
-  // A weak onset on an empty beat (the click still plays there) this close after its click is
-  // heard is most likely the mic coming back after the phone turned it down for the click
-  // (see ONSET_EARLIER_FROM), so it is ignored instead of judged as touching the strings. On
-  // real D-DU-UDU recordings these landed 11–19 ms after the click on the empty beat 3.
+  // An onset on an empty beat (the click still plays there) this close after its click is
+  // heard is the click, not the strings: either the mic coming back after the phone turned it
+  // down for the click (see ONSET_EARLIER_FROM; on real D-DU-UDU recordings 11–19 ms after the
+  // click on the empty beat 3), or, with the strings muted and nothing ringing, the click
+  // itself standing out of the quiet. So it is ignored instead of judged as touching the
+  // strings. (Until v30 only `weak` onsets were ignored, which missed muted strumming.)
   const CLICK_DIP_FROM = -0.01;
   const CLICK_DIP_TO = 0.04;
 
-  function judgeStrums({ onsets, weak = [], expects, start, eighth, latency, now = Infinity }) {
+  function judgeStrums({ onsets, weak = [], expects, start, eighth, latency, now = Infinity, onTime }) {
     const slots = expects.map(expect => ({ expect, result: null, offset: 0, strum: -1 }));
     const judged = onsets.map(() => null);
     let extras = 0;
@@ -1148,7 +1155,7 @@
       const slot = slots[index];
       const offset = (position - index) * eighth;
       if (slot.expect === '-') {
-        if (weak[k] && index % 2 === 0 && offset > CLICK_DIP_FROM && offset < CLICK_DIP_TO) return;
+        if (index % 2 === 0 && offset > CLICK_DIP_FROM && offset < CLICK_DIP_TO) return;
         slot.result = 'extra';
         judged[k] = { result: 'extra', offset: null };
         extras++;
@@ -1164,7 +1171,7 @@
       }
       slot.strum = k;
       slot.offset = offset;
-      slot.result = classifyOffset(offset, eighth);
+      slot.result = classifyOffset(offset, eighth, onTime);
       judged[k] = { result: slot.result, offset };
     });
     let misses = 0;
@@ -1738,8 +1745,9 @@
   // changes, changeMissed, hardest: {from, to, offset} | null, findings: [{text, tip}] }.
   // changeOffset/otherOffset: median offset of the first strum after a change / of the rest.
 
-  const DRILL_FLAG = 0.04;          // offsets beyond 40 ms are worth mentioning
+  const DRILL_FLAG = 0.07;          // offsets beyond 70 ms are worth mentioning (lenient)
   const DRILL_MIN_HEARD = 3;        // strums needed in a group before judging it
+  const DRILL_UNEVEN = 0.08;        // typical scatter (s) that counts as uneven
 
   function drillTiming({ slots, beats, order }) {
     const heardResults = ['ontime', 'early', 'late'];
@@ -1821,7 +1829,7 @@
     [[changeStrums, changeOffset], [lastStrums, lastOffset], [otherStrums, otherOffset]].forEach(([list, center]) => {
       if (center != null) heard(list).forEach(s => scatter.push(Math.abs(s.offset - center)));
     });
-    if (scatter.length >= 8 && median(scatter) >= 0.05) {
+    if (scatter.length >= 8 && median(scatter) >= DRILL_UNEVEN) {
       candidates.push({
         weight: median(scatter) * scatter.length * 0.5,
         text: `Your timing varies a lot from strum to strum (about ±${coachMs(median(scatter))} ms).`,
@@ -2044,7 +2052,7 @@
     MUTED_RING_DB, muteHint, stringsHint,
     PFC_GRADE_MS, strumProblems, gradeFirstStrum, createChangeGrader, pfcSummary, pfcStringTip,
     MAX_SOUND_DELAY, STRUM_MISS_GRACE, strumRefractory, judgeStrums,
-    createOnsetDetector, findToneStart, SLOTS_PER_BAR, COUNT_LABELS, onTimeWindow, classifyOffset, strumCoach,
+    createOnsetDetector, findToneStart, SLOTS_PER_BAR, COUNT_LABELS, onTimeWindow, drillOnTimeWindow, classifyOffset, strumCoach,
     createLevelTracker, createStrumJudge, SETTLE_MS, STRING_RING_DB, bandPeakDb, localFloorDb, stringProminences,
     NOTE_NAMES, STRINGS, CHORDS, CHORD_BY_KEY, LIBRARY, INTERVALS,
     chordTones, midiToFreq, freqToMidi, pitchClass, chordNotesMidi,

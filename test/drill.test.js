@@ -129,8 +129,8 @@ const jitter = (c, b) => (((c * 7 + b * 13) % 5) - 2) * 0.005; // ±10 ms, repea
   check('everything early: "you rush"', has(rush, 'Overall you rush'), true);
 }
 {
-  // Irregular scatter of up to ±100 ms, the same everywhere in the bar.
-  const uneven = drill((c, b) => (((c * 37 + b * 17) % 9) - 4) * 0.025);
+  // Irregular scatter of up to ±200 ms, the same everywhere in the bar.
+  const uneven = drill((c, b) => (((c * 37 + b * 17) % 9) - 4) * 0.05);
   check('scattered timing: "varies a lot"', has(uneven, 'Your timing varies a lot'), true);
 }
 {
@@ -154,6 +154,16 @@ const jitter = (c, b) => (((c * 7 + b * 13) % 5) - 2) * 0.005; // ±10 ms, repea
   check('...each with a tip', messy.findings.every(f => f.text && f.tip), true);
 }
 check('nothing heard: no strums on time, all missed', (s => [s.onTime, s.missed])(drill(() => null)), [0, 64]);
+
+{
+  // Lenient timing (v31): the drill's on-time window is ±150 ms at slow tempos.
+  check('drill window: ±150 ms at 60 BPM, a quarter beat at 150 BPM', [Music.drillOnTimeWindow(1), Music.drillOnTimeWindow(0.4)], [0.15, 0.1]);
+  const onsets = [10.12 + 0.13, 11.12 - 0.12, 12.12 + 0.2];
+  const judged = Music.judgeStrums({ onsets, expects: ['D', 'D', 'D'], start: 10, eighth: 1, latency: 0.12, onTime: Music.drillOnTimeWindow(1) });
+  check('130 ms late and 120 ms early count as on time, 200 ms late does not', judged.slots.map(s => s.result), ['ontime', 'ontime', 'late']);
+  const slight = drill((c, b) => (c > 0 && b === 0 ? 0.06 : 0));
+  check('change strums 60 ms late: not worth a finding any more', slight.findings, []);
+}
 
 console.log(`\n${fail ? fail + ' failures' : 'all passed'}`);
 process.exit(fail ? 1 : 0);

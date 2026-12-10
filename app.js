@@ -1227,13 +1227,13 @@
     let meterKey = '';
     let eighth = 0.5;
     return {
-      reset(slotLength) {
+      reset(slotLength, onTime = Music.onTimeWindow(slotLength)) {
         eighth = slotLength;
         meterKey = '';
         lineEl.textContent = NBSP;
         lineEl.className = 'sg-feedback';
         meterEl.querySelectorAll('.tm-dot').forEach(dot => dot.remove());
-        const zone = 100 * Music.onTimeWindow(eighth) / eighth; // the meter spans ±half an eighth
+        const zone = 100 * onTime / eighth; // the meter spans ±half a slot
         meterEl.querySelector('.tm-zone').style.cssText = `left:${50 - zone}%;width:${2 * zone}%`;
       },
       // One judged strum (offset in seconds, null for none).
@@ -1379,7 +1379,7 @@
       run.start = run.t0 + countIn * beatDur;
       for (let b = 0; b < countIn; b++) run.clicks.add(run.t0 + b * beatDur, b % beats === 0);
       judgeTiming(ctx.currentTime);
-      feedback.reset(run.slotLength);
+      feedback.reset(run.slotLength, Music.drillOnTimeWindow(run.slotLength));
       Engine.samplesUntil = 0; // start the sample stream afresh
       Engine.wantSamples = true;
       run.timer = setInterval(schedule, 25);
@@ -1515,6 +1515,7 @@
       run.timing = Music.judgeStrums({
         onsets: run.onsets, weak: run.weak, expects: run.expects,
         start: run.start, eighth: run.slotLength, latency: run.soundDelay, now,
+        onTime: Music.drillOnTimeWindow(run.slotLength),
       });
     }
 
