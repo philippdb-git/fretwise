@@ -58,5 +58,17 @@ check('the G take replays clean against G (the expected chord switched)', Boolea
 check('...and the app\'s "no" for it is shown', Boolean(gLine && /CLEAN\s+no/.test(gLine)), gLine);
 check('a per-chord summary', /D\s+\d+ strums · replay [1-9]\d* clean · app 1 clean/.test(output) && /G\s+\d+ strums · replay [1-9]\d* clean · app 0 clean/.test(output), output);
 
+// The real metronome drill (v32) where the threshold climbed to the level of the strums after
+// 22 s and most chords stopped counting: replayed now, nearly every change has a clean strum.
+const real = path.join(__dirname, '..', 'recordings', 'session_metro_v32_threshold.wav');
+if (fs.existsSync(real)) {
+  const replayed = execFileSync('node', [path.join(__dirname, '..', 'tools', 'chord_replay.js'), real], { encoding: 'utf8' });
+  const m = /chords asked for: (\d+) · with a clean strum: replay (\d+), app (\d+)/.exec(replayed);
+  check('real drill: the replay finds the summary', Boolean(m), replayed.slice(-400));
+  if (m) check(`real drill: at least 26 of 32 changes clean now (app had ${m[3]}; replay ${m[2]})`, +m[2] >= 26);
+} else {
+  console.log('skip real drill recording (recordings/session_metro_v32_threshold.wav not found)');
+}
+
 console.log(`\n${fail ? fail + ' failures' : 'all passed'}`);
 process.exit(fail ? 1 : 0);

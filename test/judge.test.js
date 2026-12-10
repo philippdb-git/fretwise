@@ -96,6 +96,17 @@ const onsets = frames => new Set(frames.filter(f => f.loud).map(f => f.onsetId))
   check('every strum of it is heard', onsets(out), 25);
 }
 {
+  // A chord left ringing for a while in a drill: it fades slowly (3 dB/s), so over half a
+  // second it stays within 2 dB. Until v33 that made it the "room noise", raising the
+  // threshold to the level of the strums for the rest of the session.
+  const t = Music.createLevelTracker();
+  const ring = Array.from({ length: 30 }, (_, k) => 0.03 * Math.pow(10, -3 * k * 0.04 / 20)); // 1.2 s
+  const playing = [...strum(0.06, 10), ...ring, ...strum(0.06, 10), ...strum(0.055, 10)];
+  const out = feedLevels(t, playing);
+  check('a chord left ringing for 1.2 s does not become the noise floor', t.noise < 0.001, true);
+  check('...the strums after it still count as loud from the start', [out[40].loud, out[50].loud], [true, true]);
+}
+{
   const gateAt = sens => Music.createLevelTracker().update(0, 0, sens).gate;
   check('manual sensitivity: higher setting, lower threshold', gateAt(8) < gateAt(5) && gateAt(5) < gateAt(2), true);
   check('manual sensitivity 1: RMS 0.012', gateAt(1), 0.012);

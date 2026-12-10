@@ -111,6 +111,17 @@ function replay(file) {
       `${notes.padEnd(30)} ${strings.padEnd(36)} ${muted.padEnd(16)} ${fmt(strum.peak / strum.gate, 1)}×`);
   });
 
+  // Per stretch of one expected chord (a change in the drills, a shown chord in practice):
+  // did any strum come out clean?
+  const periods = chordEvents.map((e, i) => ({ key: e.key, from: e.t, to: i + 1 < chordEvents.length ? chordEvents[i + 1].t : Infinity }));
+  const cleanIn = (list, p) => list.some(x => x.chord === p.key && x.clean && x.t >= p.from && x.t < p.to);
+  const replayClean = strums.map(x => ({ chord: x.chord, clean: x.clean, t: x.start }));
+  const appCleanEvents = info.events.filter(e => e.type === 'clean').map(e => ({ chord: e.key, clean: true, t: e.t }));
+  const okReplay = periods.filter(p => cleanIn(replayClean, p)).length;
+  const okApp = periods.filter(p => cleanIn(appCleanEvents, p)).length;
+  console.log(`\nchords asked for: ${periods.length} · with a clean strum: replay ${okReplay}, app ${okApp}`);
+  console.log('  ' + periods.map(p => `${Music.CHORD_BY_KEY[p.key].chip}${cleanIn(replayClean, p) ? '✓' : '✗'}${cleanIn(appCleanEvents, p) ? '✓' : '✗'}`).join(' ') + '   (replay, app)');
+
   console.log('\nper chord: strums judged, clean in the replay, clean in the app');
   Object.entries(perChord).forEach(([key, s]) => {
     console.log(`  ${Music.CHORD_BY_KEY[key].chip.padEnd(12)} ${String(s.strums).padStart(3)} strums · replay ${s.clean} clean · app ${s.appClean} clean`);

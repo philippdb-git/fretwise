@@ -616,8 +616,12 @@
   // Lowest threshold in auto mode (RMS 0.0003 = -70 dBFS).
   const AUTO_MIN_GATE = 0.0003;
   // Sound counts as steady (room noise rather than a guitar) when its loudness stays within
-  // STEADY_RANGE (1.26x RMS = 2 dB) for STEADY_FRAMES frames (12 x 40 ms = about half a second).
-  const STEADY_FRAMES = 12;
+  // STEADY_RANGE (1.26x RMS = 2 dB) for STEADY_FRAMES frames (40 x 40 ms = 1.6 s). Half a second
+  // was too short: in a metronome drill (strumming non-stop) a chord left ringing stayed within
+  // 2 dB that long, became the "room noise", and the threshold rose to the level of the strums
+  // for the rest of the session (a real recording: from -70 to -18 dB after 22 s, so chords
+  // were only recognized when hammered). A ringing chord fades well over 2 dB in 1.6 s.
+  const STEADY_FRAMES = 40;
   const STEADY_RANGE = 1.26;
   // Per-frame fade of the remembered strum peak (0.97 per 40 ms = about -6.5 dB per second).
   const STRUM_PEAK_FADE = 0.97;
@@ -720,9 +724,10 @@
   // strum). Higher than STRING_RING_DB on purpose: a clean chord must never fail because of
   // this check, so only a clearly ringing muted string counts. On the real recordings an
   // unplayed low E in D stays at 0 dB (with MUTED_MAX_BELOW_CHORD_DB; up to 12 dB without);
-  // synthetic quiet strings stay under 14 dB. Provisional until there are real takes with a
-  // muted string ringing.
-  const MUTED_RING_DB = 16;
+  // synthetic quiet strings stay under 14 dB. In a real metronome drill (v32 recording) the
+  // low E in D read 0–13 dB when not played and 15–40 dB when brushed; 20 dB keeps clear of
+  // the quiet values (generous), at the cost of letting a light brush of the string through.
+  const MUTED_RING_DB = 20;
   // Each string needs this many body frames before its median is trusted.
   const MIN_BODY_FRAMES = 5;
   // The chord's notes must match for this long (ms, see createStrumJudge).
