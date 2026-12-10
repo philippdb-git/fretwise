@@ -623,6 +623,13 @@
   // were only recognized when hammered). A ringing chord fades well over 2 dB in 1.6 s.
   const STEADY_FRAMES = 40;
   const STEADY_RANGE = 1.26;
+  // The noise floor follows the room freely for the first NOISE_FREE_MS after the mic starts
+  // (usually quiet, before playing; in a noisy room the noise itself is the first "sound", so
+  // the first strum can't mark the end). After that it may rise at most NOISE_RISE_DB_PER_MIN
+  // and still fall at once: the room hardly changes during a few minutes of practice, and
+  // steady sound while playing is more likely a ringing chord than new room noise.
+  const NOISE_FREE_MS = 5000;
+  const NOISE_RISE_DB_PER_MIN = 3;
   // Per-frame fade of the remembered strum peak (0.97 per 40 ms = about -6.5 dB per second).
   const STRUM_PEAK_FADE = 0.97;
   // A jump this soon after a strum started is still that strum's attack (the frame after the
@@ -657,7 +664,10 @@
       return Math.max(0.012 * Math.pow(0.7, sens - 1), followRoom);
     }
 
-    function updateNoiseFloor(rms) {
+    let noiseAt = null;     // time of the last noise-floor update (ms)
+    let startedAt = null;   // time of the first update (ms)
+
+    function updateNoiseFloor(rms, now) {
       // Only steady sound teaches the noise floor. Room noise (fan, traffic, hum) stays
       // level, while a guitar always fades out or gets strummed again. Without this, non-stop
       // strumming in a drill was mistaken for noise and pushed the threshold up until
@@ -672,15 +682,23 @@
       history.push(rms);
       if (history.length > 200) history.shift();
       const sorted = [...history].sort((a, b) => a - b);
-      noise = sorted[Math.floor(sorted.length * 0.05)];
+      const measured = sorted[Math.floor(sorted.length * 0.05)];
+      if (measured <= noise || noiseAt === null || now - startedAt < NOISE_FREE_MS) {
+        noise = measured;
+      } else {
+        const minutes = (now - noiseAt) / 60000;
+        noise = Math.min(measured, noise * Math.pow(10, NOISE_RISE_DB_PER_MIN * minutes / 20));
+      }
+      noiseAt = now;
     }
 
     return {
       get noise() { return noise; },
       update(rms, now, sens) {
+        if (startedAt === null) startedAt = now;
         const gateLevel = gate(sens);
         const loud = rms > gateLevel;
-        updateNoiseFloor(rms);
+        updateNoiseFloor(rms, now);
 
         // A new strum: sound starts after a real pause (not a flicker around the threshold
         // as a strum fades), or jumps sharply to near the last strum's peak while ringing.

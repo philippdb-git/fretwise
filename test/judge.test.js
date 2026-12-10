@@ -107,6 +107,22 @@ const onsets = frames => new Set(frames.filter(f => f.loud).map(f => f.onsetId))
   check('...the strums after it still count as loud from the start', [out[40].loud, out[50].loud], [true, true]);
 }
 {
+  // After the first 5 s the noise floor rises at most 3 dB per minute, and falls at once.
+  const quietRoom = n => Array.from({ length: n }, (_, k) => 0.0002 * (1 + 0.05 * Math.sin(k)));
+  const fanAt = (level, n) => Array.from({ length: n }, (_, k) => level * (1 + 0.05 * Math.sin(k)));
+  const t = Music.createLevelTracker();
+  feedLevels(t, quietRoom(150)); // 6 s of a quiet room
+  check('a quiet room is learned at the start', Math.abs(t.noise - 0.0002) < 0.00003, true);
+  feedLevels(t, fanAt(0.01, 500), 'auto', 6000); // then 20 s of a loud fan (+34 dB)
+  const riseDb = 20 * Math.log10(t.noise / 0.0002);
+  check(`...a loud noise later raises it only slowly (${riseDb.toFixed(1)} dB in 20 s, at most 1 dB)`, riseDb <= 1.05 && riseDb > 0, true);
+  const t2 = Music.createLevelTracker();
+  feedLevels(t2, fanAt(0.01, 100)); // 4 s of a fan from the start: learned freely
+  check('noise at the start is learned freely', Math.abs(t2.noise - 0.01) < 0.001, true);
+  feedLevels(t2, quietRoom(100), 'auto', 4000); // the fan stops
+  check('...and when it stops, the floor falls at once', t2.noise < 0.0003, true);
+}
+{
   const gateAt = sens => Music.createLevelTracker().update(0, 0, sens).gate;
   check('manual sensitivity: higher setting, lower threshold', gateAt(8) < gateAt(5) && gateAt(5) < gateAt(2), true);
   check('manual sensitivity 1: RMS 0.012', gateAt(1), 0.012);

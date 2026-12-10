@@ -21,7 +21,7 @@
   const NBSP = '\u00a0';
   // Shown in session recordings, so a replay knows which version judged them (keep in step
   // with VERSION in sw.js).
-  const APP_VERSION = 'v33';
+  const APP_VERSION = 'v34';
 
   // ===================================================================== storage
   // Everything is kept in one localStorage entry. The shape (field names) must stay
