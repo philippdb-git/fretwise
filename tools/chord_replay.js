@@ -99,7 +99,7 @@ function replay(file) {
   console.log('\n   time  chord      replay app    notes heard (score) missing   strings dB (≥' + Music.STRING_RING_DB + ')   muted dB (<' + Music.MUTED_RING_DB + ')   level/gate');
   strums.forEach(strum => {
     const r = strum.last;
-    const real = strum.peak >= strum.gate * 4;
+    const real = strum.peak >= strum.gate * Music.REAL_STRUM_OVER_GATE;
     if (!r || !real) return; // nothing judged (too short or quiet), or a fading tail
     const app = appVerdict(strum);
     const chord = Music.CHORD_BY_KEY[strum.chord];

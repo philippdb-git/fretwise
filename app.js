@@ -3,9 +3,9 @@
 // Contents:
 //   - Helpers, storage, toast
 //   - Audio engine (microphone -> analysis frames for the views)
-//   - Shared UI pieces (chord diagram, chips, judging helpers)
+//   - Shared UI pieces (chord diagram, session recordings, chips, judging helpers)
 //   - Tabs
-//   - Tuner, Chord practice, Drills (metronome, one-minute, songs), Strumming, Progress
+//   - Tuner, Chord practice, Drills (metronome, one-minute, songs and riffs), Strumming, Progress
 //   - Test harness (?test) and boot
 //
 // The audio engine produces one "frame" about every 40 ms and passes it to every
@@ -19,6 +19,12 @@
   const Riffs = window.Riffs;
   const byId = id => document.getElementById(id);
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+  const element = (tag, className, text) => {
+    const el = document.createElement(tag);
+    if (className) el.className = className;
+    if (text != null) el.textContent = text;
+    return el;
+  };
   // Non-breaking space: an "empty" text line that still keeps its height in the layout.
   const NBSP = '\u00a0';
   // Shown in session recordings, so a replay knows which version judged them (keep in step
@@ -459,10 +465,13 @@
   // ===================================================================== chord diagram
   const SVGNS = 'http://www.w3.org/2000/svg';
 
+  // The strings of a chord diagram; the string dots above it line up with them.
+  const DIAGRAM = { width: 140, left: 22, stringGap: 19.2 }; // left: x of the low E string
+
   // SVG markup of a chord box: strings left (low E) to right, nut at the top.
   function diagram(chord) {
-    const width = 140, height = 172;
-    const left = 22, stringGap = 19.2;   // x of the low E string, distance between strings
+    const { width, left, stringGap } = DIAGRAM;
+    const height = 172;
     const top = 34, fretGap = 26;        // y of the nut, distance between frets
     const fretCount = 5;
     const right = left + stringGap * 5;
@@ -740,8 +749,6 @@
     });
   }
 
-  const ALL_KEYS = Music.CHORDS.map(chord => chord.key);
-
   // How a chord is named on screen: `name` for the big chord display ("G"), `chip` where
   // grips must be told apart (lists, pickers, results: "Big G", "Rock G").
   const chordName = key => (Music.CHORD_BY_KEY[key] || { name: key }).name;
@@ -796,13 +803,8 @@
     let strumPeak = 0;       // loudest RMS of that strum
     let strumGate = 0;       // loudness threshold when it started
 
-    // A real strum rises well above the threshold. The fading tail of a strum can dip below
-    // the threshold and come back, which counts as a new "strum", but it never gets this
-    // loud, so it isn't recorded (it would look like dead strings).
-    const REAL_STRUM_OVER_GATE = 4; // about 12 dB
-
     function recordFinishedStrum() {
-      const real = strumPeak >= strumGate * REAL_STRUM_OVER_GATE;
+      const real = strumPeak >= strumGate * Music.REAL_STRUM_OVER_GATE;
       if (lastResult && real) {
         recordStrum(lastChord, lastResult);
         notePlaying();
@@ -1377,50 +1379,55 @@
   // metronome drill adds the phone's sound delay to it.
   const LAG = 0.17;
 
+  // The findings of a results screen: [{ text, tip (optional) }], one list item each.
+  function renderFindings(list, findings) {
+    list.innerHTML = '';
+    findings.forEach(({ text, tip }) => {
+      const item = element('li');
+      item.appendChild(element('p', '', text));
+      if (tip) item.appendChild(element('p', 'coach-tip', tip));
+      list.appendChild(item);
+    });
+  }
+
+  // One line of results: a name, a bar with the clean share (blue) vs misses (red), and a note.
+  function statRow(name, ok, total, note) {
+    const row = element('div', 'stat-row');
+    const bar = element('span', 'stat-bar');
+    const fill = element('span', 'stat-fill');
+    fill.style.width = (total ? Math.round(100 * ok / total) : 0) + '%';
+    bar.appendChild(fill);
+    row.append(element('span', 'stat-chord', name), bar, element('span', 'stat-text', note));
+    return row;
+  }
+
+  // Counts clean chords: keys and results (true or false) in playing order -> [{ key, ok, total }].
+  function countPerChord(keys, results) {
+    const perChord = {};
+    keys.forEach((key, i) => {
+      const entry = perChord[key] || (perChord[key] = { key, ok: 0, total: 0 });
+      entry.total++;
+      if (results[i]) entry.ok++;
+    });
+    return Object.values(perChord);
+  }
+
   // Per-chord results at the end of a drill: one row per chord, weakest first.
-  // rows: [{key, ok, total, note, score?, tip?}] -> bar shows the clean share (blue) vs
-  // misses (red). Sorted by score (higher = better; defaults to the clean share).
+  // rows: [{key, ok, total, note, score?, tip?}], sorted by score (higher = better; defaults
+  // to the clean share).
   function renderChordStats(el, rows) {
     el.innerHTML = '';
     if (!rows.length) return;
     const score = row => (row.score != null ? row.score : row.ok / row.total);
     rows = rows.slice().sort((a, b) => score(a) - score(b) || a.key.localeCompare(b.key));
 
-    const head = document.createElement('div');
-    head.className = 'stats-head';
-    head.textContent = 'Per chord';
-    el.appendChild(head);
-
-    rows.forEach(row => {
-      const rowEl = document.createElement('div');
-      rowEl.className = 'stat-row';
-
-      const name = document.createElement('span');
-      name.className = 'stat-chord';
-      name.textContent = chordLabel(row.key);
-
-      const bar = document.createElement('span');
-      bar.className = 'stat-bar';
-      const fill = document.createElement('span');
-      fill.className = 'stat-fill';
-      fill.style.width = (row.total ? Math.round(100 * row.ok / row.total) : 0) + '%';
-      bar.appendChild(fill);
-
-      const text = document.createElement('span');
-      text.className = 'stat-text';
-      text.textContent = row.note;
-
-      rowEl.append(name, bar, text);
-      el.appendChild(rowEl);
-    });
+    el.appendChild(element('div', 'stats-head', 'Per chord'));
+    rows.forEach(row => el.appendChild(statRow(chordLabel(row.key), row.ok, row.total, row.note)));
 
     // Only suggest a chord when one really was weaker than another.
     const weakest = rows[0];
     if (rows.length > 1 && score(weakest) < score(rows[rows.length - 1])) {
-      const tip = document.createElement('p');
-      tip.className = 'fine stat-tip';
-      tip.textContent = weakest.tip || `Practise ${chordLabel(weakest.key)} next: it was your weakest chord in this drill.`;
-      el.appendChild(tip);
+      el.appendChild(element('p', 'fine stat-tip', weakest.tip || `Practise ${chordLabel(weakest.key)} next: it was your weakest chord in this drill.`));
     }
   }
 
@@ -1582,6 +1589,7 @@
       const countIn = Math.max(4, beats);
       run = {
         order: randomOrder(state.prefs.metroSeq, state.prefs.rounds), // chord per slot
+        bpm: state.prefs.bpm,
         beats,
         beatDur,
         countIn,
@@ -1606,7 +1614,6 @@
         detector: Music.createOnsetDetector(ctx.sampleRate, { refractory: Music.strumRefractory(beatDur) }),
         clicks: clickListener(ctx.sampleRate, beatDur),
         onsets: [],                      // AudioContext times of the strums heard
-        weak: [],                        // per onset, marked weak by the detector
         timing: null,                    // latest Music.judgeStrums outcome
         shownMisses: 0,                  // strums not heard already announced
       };
@@ -1731,7 +1738,6 @@
       const sampleRate = Engine.ctx.sampleRate;
       run.detector.process(data).forEach(onset => {
         run.onsets.push(endTime - (run.detector.samplesFed - onset.sample) / sampleRate);
-        run.weak.push(onset.weak);
         const judgedBefore = run.timing.judged.length;
         judgeTiming(Engine.ctx.currentTime);
         const last = run.timing.judged[run.timing.judged.length - 1];
@@ -1752,7 +1758,7 @@
     // Judges all strums so far (see Music.judgeStrums); now = Infinity at the end.
     function judgeTiming(now) {
       run.timing = Music.judgeStrums({
-        onsets: run.onsets, weak: run.weak, expects: run.expects,
+        onsets: run.onsets, expects: run.expects,
         start: run.start, eighth: run.slotLength, latency: run.soundDelay, now,
         onTime: Music.drillOnTimeWindow(run.slotLength),
       });
@@ -1776,24 +1782,13 @@
       byId('mChangeLine').textContent = line;
       byId('mChangeLine').hidden = !line;
 
-      const list = byId('mCoach');
-      list.innerHTML = '';
       let findings = summary.findings;
       if (!heardAny) {
         findings = [{ text: 'The app listens for one down-strum on every click.', tip: 'Strum a little firmer, and keep the phone close to the guitar.' }];
       } else if (!findings.length) {
         findings = [{ text: 'Nice and steady: no timing problems stood out.', tip: 'Try it 5 BPM faster next time.' }];
       }
-      findings.forEach(finding => {
-        const item = document.createElement('li');
-        const text = document.createElement('p');
-        text.textContent = finding.text;
-        const tip = document.createElement('p');
-        tip.className = 'coach-tip';
-        tip.textContent = finding.tip;
-        item.append(text, tip);
-        list.appendChild(item);
-      });
+      renderFindings(byId('mCoach'), findings);
       return summary;
     }
 
@@ -1815,17 +1810,10 @@
       save();
 
       byId('mScore').textContent = score;
-      byId('mDoneLine').textContent = `${score} of ${finished.rounds} changes clean at ${Math.round(60 / finished.beatDur)} BPM.` +
+      byId('mDoneLine').textContent = `${score} of ${finished.rounds} changes clean at ${finished.bpm} BPM.` +
         bestText(isBest, prev && `${prev.score} of ${prev.of}`) + tempoAdvice(score / finished.rounds);
 
-      const perChord = {}; // key -> {key, ok, total}
-      finished.results.forEach((ok, i) => {
-        const key = finished.order[i];
-        perChord[key] = perChord[key] || { key, ok: 0, total: 0 };
-        perChord[key].total++;
-        if (ok) perChord[key].ok++;
-      });
-      renderChordStats(byId('mStats'), Object.values(perChord).map(p => ({
+      renderChordStats(byId('mStats'), countPerChord(finished.order, finished.results).map(p => ({
         ...p,
         note: `${p.ok} of ${p.total} clean · ${Math.round(100 * p.ok / p.total)}%`,
       })));
@@ -1868,7 +1856,7 @@
     byId('mSave').addEventListener('click', () => {
       if (!lastRecorder) return;
       const { recorder, finished } = lastRecorder;
-      recorder.save('metro', [...new Set(finished.order)], { mode: 'metronome', bpm: finished.bpm || state.prefs.bpm, order: finished.order, results: finished.results });
+      recorder.save('metro', [...new Set(finished.order)], { mode: 'metronome', bpm: finished.bpm, order: finished.order, results: finished.results });
     });
     renderSetup();
     return { stop, renderSetup, testRun: () => run }; // testRun: for the test harness only
@@ -2035,8 +2023,8 @@
     // Six dots above the diagram for the last judged strum: blue = rings, red = doesn't ring,
     // red with a cross = should be muted but rings, grey = not played (or quiet, as it should).
     function renderDots(result, chord) {
-      const left = 22, gap = 19.2; // the diagram's string positions (see diagram())
-      const parts = ['<svg viewBox="0 0 140 20" xmlns="' + SVGNS + '" role="img">'];
+      const { width, left, stringGap } = DIAGRAM;
+      const parts = [`<svg viewBox="0 0 ${width} 20" xmlns="${SVGNS}" role="img">`];
       const labels = [];
       for (let string = 0; string < 6; string++) {
         let kind = 'none';
@@ -2046,7 +2034,7 @@
           if (played) kind = played.ok ? 'rings' : 'dead';
           else if (muted && muted.ringing) kind = 'ringing';
         }
-        const x = left + string * gap;
+        const x = left + string * stringGap;
         parts.push(`<circle class="string-dot ${kind}" cx="${x}" cy="10" r="7"/>`);
         if (kind === 'ringing') {
           parts.push(`<path class="string-cross" d="M${x - 3.5},6.5 L${x + 3.5},13.5 M${x + 3.5},6.5 L${x - 3.5},13.5"/>`);
@@ -2267,17 +2255,9 @@
       else stringText = 'Every change was perfect on the first strum.';
       byId('oPfcString').textContent = stringText;
 
-      const tipList = byId('oPfcTips');
-      tipList.innerHTML = '';
       const tips = summary.tips.length ? summary.tips
         : [summary.perfectShare >= 0.8 ? 'Most changes were perfect: try changing a little faster next time.' : 'Keep going: strum slowly, and only once the whole shape is in place.'];
-      tips.forEach(tip => {
-        const li = document.createElement('li');
-        const para = document.createElement('p');
-        para.textContent = tip;
-        li.appendChild(para);
-        tipList.appendChild(li);
-      });
+      renderFindings(byId('oPfcTips'), tips.map(text => ({ text })));
 
       let compare = `${perMinute(session).toFixed(1)} perfect changes per minute.`;
       if (previous) {
@@ -2370,12 +2350,6 @@
       return [what, ['chord', { key: null }]];
     }
     const recordAsked = () => askedNow().forEach(event => recording.event(...event));
-    const element = (tag, className, text) => {
-      const el = document.createElement(tag);
-      if (className) el.className = className;
-      if (text != null) el.textContent = text;
-      return el;
-    };
     const readSong = id => (Songs.scale(id) ? Songs.scaleSong(id) : Songs.parseSongs(state.songs[id].text)[0]);
     const isOn = (which, song) => (which === 'riffs' ? Songs.songRiffs(song).length : Songs.songParts(song).length) > 0;
     const word = () => (shelf === 'riffs' ? 'riff' : 'song');
@@ -2702,7 +2676,6 @@
         detector: Music.createOnsetDetector(ctx.sampleRate, { refractory: Music.strumRefractory(beatDur) }),
         clicks: clickListener(ctx.sampleRate, beatDur),
         onsets: [],
-        weak: [],
         timing: null,
         shownMisses: 0,
       };
@@ -2871,7 +2844,6 @@
       }
       run.detector.process(data).forEach(onset => {
         run.onsets.push(endTime - (run.detector.samplesFed - onset.sample) / Engine.ctx.sampleRate);
-        run.weak.push(onset.weak);
         const judgedBefore = run.timing.judged.length;
         judgeTiming(Engine.ctx.currentTime);
         const last = run.timing.judged[run.timing.judged.length - 1];
@@ -2882,7 +2854,7 @@
 
     function judgeTiming(now) {
       run.timing = Music.judgeStrums({
-        onsets: run.onsets, weak: run.weak, expects: run.expects,
+        onsets: run.onsets, expects: run.expects,
         start: run.start, eighth: run.beatDur, latency: run.soundDelay, now,
         onTime: Music.drillOnTimeWindow(run.beatDur),
       });
@@ -2935,39 +2907,23 @@
       if (summary.sections.length > 1) {
         sections.appendChild(element('div', 'stats-head', 'Per section'));
         summary.sections.forEach(section => {
-          const row = element('div', 'stat-row');
-          const bar = element('span', 'stat-bar');
-          const fill = element('span', 'stat-fill');
-          fill.style.width = percent(section.clean, section.total) + '%';
-          bar.appendChild(fill);
-          row.append(element('span', 'stat-chord', section.name), bar, element('span', 'stat-text', `${section.clean} of ${section.total} clean`));
-          sections.appendChild(row);
+          sections.appendChild(statRow(section.name, section.clean, section.total, `${section.clean} of ${section.total} clean`));
         });
         if (summary.weakest) sections.appendChild(element('p', 'fine stat-tip', `Your weakest section: ${summary.weakest.name}. Play it on its own a few times.`));
       }
 
-      byId('gTips').innerHTML = '';
-      summary.tips.forEach(tip => {
-        const item = element('li');
-        item.append(element('p', '', tip.text), element('p', 'coach-tip', tip.tip));
-        byId('gTips').appendChild(item);
-      });
+      renderFindings(byId('gTips'), summary.tips);
 
-      const perChord = {}; // key -> {key, ok, total}
-      slots.forEach((slot, i) => {
-        if (!slot.key || results[i] === null) return;
-        const entry = perChord[slot.key] || (perChord[slot.key] = { key: slot.key, ok: 0, total: 0 });
-        entry.total++;
-        if (results[i]) entry.ok++;
-      });
-      renderChordStats(byId('gStats'), Object.values(perChord).map(p => ({ ...p, note: `${p.ok} of ${p.total} clean` })));
+      const judged = slots.map((slot, i) => ({ key: slot.key, ok: results[i] })).filter(({ key, ok }) => key && ok !== null);
+      renderChordStats(byId('gStats'), countPerChord(judged.map(p => p.key), judged.map(p => p.ok))
+        .map(p => ({ ...p, note: `${p.ok} of ${p.total} clean` })));
     }
 
     // ---- riffs: the tab waits for each note
     // Both drawings show all six strings with the high E on top, as in tab books.
     const VIEW_WIDTH = 320;
     const LABEL_WIDTH = 20;
-    const STRING_NAMES = ['E', 'A', 'D', 'G', 'B', 'e'];
+    const STRING_NAMES = Music.STRINGS.map(string => string.name);
     const svgLine = (x1, y1, x2, y2, className) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="${className}"/>`;
     const svgText = (x, y, text, className) => `<text x="${x}" y="${y}" class="${className}">${text}</text>`;
 
@@ -3148,16 +3104,11 @@
       }
       byId('rBest').textContent = line;
       byId('rBest').hidden = !line;
-      const tip = byId('rTip');
-      tip.innerHTML = '';
-      if (summary.hardest) {
-        const { index, wrong } = summary.hardest;
-        const item = element('li');
-        item.append(
-          element('p', '', `Hardest note: note ${index + 1}, ${Riffs.midiName(midis[index])} (${Riffs.notePlace(notes[index])}). It went wrong ${wrong} times.`),
-          element('p', 'coach-tip', 'Play just the note before it and this one, back and forth, until your finger lands on its own.'));
-        tip.appendChild(item);
-      }
+      const { hardest } = summary;
+      renderFindings(byId('rTip'), hardest ? [{
+        text: `Hardest note: note ${hardest.index + 1}, ${Riffs.midiName(midis[hardest.index])} (${Riffs.notePlace(notes[hardest.index])}). It went wrong ${hardest.wrong} times.`,
+        tip: 'Play just the note before it and this one, back and forth, until your finger lands on its own.',
+      }] : []);
     }
 
     byId('rAgain').addEventListener('click', () => openSong(openId));
@@ -3341,7 +3292,6 @@
         expects: [],                                 // play: 'D', 'U' or '-' per eighth note
         slots: [],                                   // play: {expect, result, offset} per eighth note
         onsets: [],                                  // play: AudioContext times of all strums heard
-        weak: [],                                    // play: per onset, marked weak by the detector
         judged: [],                                  // play: {result, offset} per strum, after judging
         extras: 0,
         missCount: 0,
@@ -3445,11 +3395,10 @@
           return;
         }
         run.onsets.push(time);
-        run.weak.push(onset.weak);
         const judgedBefore = run.judged.length;
         judgeAll(Engine.ctx.currentTime);
         const last = run.judged[run.judged.length - 1];
-        if (last && run.judged.length > judgedBefore) { // nothing new when a weak onset was ignored
+        if (last && run.judged.length > judgedBefore) { // nothing new when the onset was the click itself
           feedback.show(last.result, last.offset);
           markDay();
         }
@@ -3523,7 +3472,7 @@
     // after the first strums. now = Infinity at the end: every strum not heard is missed.
     function judgeAll(now) {
       const outcome = Music.judgeStrums({
-        onsets: run.onsets, weak: run.weak, expects: run.expects, start: run.start, eighth: run.eighth, latency: run.latency, now,
+        onsets: run.onsets, expects: run.expects, start: run.start, eighth: run.eighth, latency: run.latency, now,
       });
       run.slots = outcome.slots;
       run.judged = outcome.judged;
@@ -3675,22 +3624,11 @@
         rows.appendChild(row);
       });
 
-      const list = byId('sgCoach');
-      list.innerHTML = '';
       const findings = coach.findings.length ? coach.findings : [{
         text: 'Nice and steady: no timing problems stood out.',
         tip: 'Try it 5 BPM faster, or a pattern with more up-strums.',
       }];
-      findings.forEach(finding => {
-        const item = document.createElement('li');
-        const text = document.createElement('p');
-        text.textContent = finding.text;
-        const tip = document.createElement('p');
-        tip.className = 'coach-tip';
-        tip.textContent = finding.tip;
-        item.append(text, tip);
-        list.appendChild(item);
-      });
+      renderFindings(byId('sgCoach'), findings);
     }
 
     // Ends the session in progress: timers off, nothing saved, screens unchanged.
@@ -3792,19 +3730,23 @@
     return new Date(y, m - 1, d).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
   }
 
+  // Results per chord pair and day ({ pairKey: { day: result } }) for the charts:
+  // [{ pairKey, days: [[day, result], ...] }], days in order, the pair played last first.
+  function pairsByDay(results) {
+    const lastDay = pair => pair.days[pair.days.length - 1][0];
+    return Object.entries(results)
+      .map(([pairKey, days]) => ({ pairKey, days: Object.entries(days).sort((a, b) => a[0].localeCompare(b[0])) }))
+      .filter(pair => pair.days.length)
+      .sort((a, b) => lastDay(b).localeCompare(lastDay(a)));
+  }
+
   // One card per chord pair: a bar per practice day (best score that day), the latest and the
   // best bar labelled, and a line that shows the value of the bar you tap.
   function renderMinuteCharts(container) {
     container.innerHTML = '';
-    const pairs = Object.entries(state.minuteDays)
-      .map(([pairKey, days]) => ({ pairKey, days: Object.entries(days).sort((a, b) => a[0].localeCompare(b[0])) }))
-      .filter(p => p.days.length)
-      .sort((a, b) => b.days[b.days.length - 1][0].localeCompare(a.days[a.days.length - 1][0]));
+    const pairs = pairsByDay(state.minuteDays);
     if (!pairs.length) {
-      const empty = document.createElement('p');
-      empty.className = 'fine';
-      empty.textContent = 'No one-minute drills yet. Your daily best per chord pair will show up here as a chart.';
-      container.appendChild(empty);
+      container.appendChild(element('p', 'fine', 'No one-minute drills yet. Your daily best per chord pair will show up here as a chart.'));
       return;
     }
     pairs.forEach(pair => container.appendChild(minuteChart(pair.pairKey, pair.days.slice(-CHART_DAYS))));
@@ -3813,15 +3755,9 @@
   // Perfect fast changes per pair: best session per day, as perfect changes per minute.
   function renderPfcCharts(container) {
     container.innerHTML = '';
-    const pairs = Object.entries(state.pfcDays)
-      .map(([pairKey, days]) => ({ pairKey, days: Object.entries(days).sort((a, b) => a[0].localeCompare(b[0])) }))
-      .filter(p => p.days.length)
-      .sort((a, b) => b.days[b.days.length - 1][0].localeCompare(a.days[a.days.length - 1][0]));
+    const pairs = pairsByDay(state.pfcDays);
     if (!pairs.length) {
-      const empty = document.createElement('p');
-      empty.className = 'fine';
-      empty.textContent = 'No perfect fast changes yet. Pick "Perfect fast changes" in the one-minute changes screen.';
-      container.appendChild(empty);
+      container.appendChild(element('p', 'fine', 'No perfect fast changes yet. Pick "Perfect fast changes" in the one-minute changes screen.'));
       return;
     }
     const round = value => Math.round(value * 10) / 10;

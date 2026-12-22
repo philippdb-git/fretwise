@@ -100,7 +100,6 @@ function replay(file) {
   // The replay's own strums (with any FRETWISE_* settings), judged exactly like the app does.
   const replay = Music.judgeStrums({
     onsets: heard.map(h => h.time),
-    weak: heard.map(h => h.weak),
     expects: info.slots.map(slot => slot.expect),
     start: info.start,
     eighth: info.eighth,

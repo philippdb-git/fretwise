@@ -584,7 +584,7 @@ E | . . . . . 3 0 . |`,
 
   const api = {
     SCALES, scale, scaleSong,
-    parseSongs, parseBar, slug, withId, planImport, songParts, songRiffs, songSlots, totalBeats, slotAt, chordStretch, nextChange, lengthText,
+    parseSongs, slug, withId, planImport, songParts, songRiffs, songSlots, totalBeats, slotAt, chordStretch, nextChange, lengthText,
     expectedStrums, withCapo, clockText, songSummary, makeBackup, readBackup, EXAMPLES, MIN_BPM, MAX_BPM,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

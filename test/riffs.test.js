@@ -30,8 +30,6 @@ const riff = counted.sections[0].riff;
 check('no mistakes', counted.errors, []);
 check('notes in order', plain(riff), 'A7 A7 A10 A7 A5 A3 A2');
 check('beats, over two bars', [riff.timed, riff.notes.map(n => n.at)], [true, [0, 1.5, 2, 2.75, 3.5, 4, 6]]);
-check('the same string again starts a new row', riff.rows.length, 2);
-check('col and width point at the note in the text', (n => riff.rows[n.row].strings[n.line].text.substr(n.col, n.width))(riff.notes[2]), '10');
 const two = riffOf('    1 & 2 & 3 & 4 &\nA | . . . . 2 . . . |\nE | 0 . 3 . . . 0 . |');
 check('two strings', [plain(two), two.notes.map(n => n.at)], ['E0 E3 A2 E0', [0, 1, 2, 3]]);
 const normal = parse(`[Intro]

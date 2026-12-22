@@ -864,7 +864,6 @@ button.slot { min-height: 72px; }
 .sg-count.good b { color: var(--good); }
 .sg-count.bad { background: var(--bad-soft); color: var(--bad); }
 .sg-count.bad b { color: var(--bad); }
-#sgSlotStats { margin-top: 6px; }
 /* Feedback text pops instead of the blue ring, which would look like "good" for a late strum. */
 .sg-feedback.flash { animation: pop .25s ease-out; }
 @keyframes pop {

@@ -1,8 +1,8 @@
 # Fretwise
 
 A small guitar practice web app for beginners: tuner, chord practice, chord-change drills
-(metronome-paced and one-minute changes), playing along to your own songs, and strumming practice. It runs in Chrome on Android and keeps progress in
-the phone's browser storage. There's no account and nothing is sent anywhere.
+(metronome-paced and one-minute changes), playing along to your own songs, learning riffs, and
+strumming practice. It runs in Chrome on Android and keeps progress in the phone's browser storage. There's no account and nothing is sent anywhere.
 
 ## Files
 
@@ -14,11 +14,12 @@ the phone's browser storage. There's no account and nothing is sent anywhere.
 | `songs.js` | Songs: text format, import, playing order, summary, backup |
 | `tools/songs.js` | Checks the songs in `songs/` (not in git) and bundles them for the phone: `node tools/songs.js` |
 | `sw.js`, `manifest.webmanifest`, `icon*` | Offline cache and "Add to Home screen" support |
-| `test/detect.test.js` | Synthetic detection tests: `node test/detect.test.js` |
+| `test/*.test.js` | Tests, one file per topic. All of them: `node test/all.js`. Some also use `recordings/` when it is there |
 | `tools/record_takes.py` | Guided recording of real guitar takes into `recordings/` (not in git) |
 | `tools/analyze.js` | Replays `recordings/*.wav` through the app's detection: `node tools/analyze.js` |
 | `tools/onsets.js` | Runs the strum-timing detector over `recordings/*.wav`: `node tools/onsets.js` |
-| `tools/riff_replay.js` | Replays the riffs of a songs recording through the note follower (chords in songs: `tools/chord_replay.js`): `node tools/riff_replay.js file.wav` |
+| `tools/riff_replay.js` | Replays the riffs of a songs recording through the note follower: `node tools/riff_replay.js file.wav` |
+| `tools/chord_replay.js` | Replays a recording of chord practice, a drill or a song through the chord judging: `node tools/chord_replay.js file.wav` |
 | `tools/strum_replay.js` | Replays a strumming debug recording (Settings → Show detection details, then "Save debug recording" after a session): `node tools/strum_replay.js file.wav` |
 
 ## Getting it on your phone
@@ -88,7 +89,7 @@ pattern: D-DU-UDU      (optional, only shown: D down, U up, - no strum, one per 
 Scales (`SCALES` in `songs.js`) are always at the bottom of the Riffs list, and work like riffs.
 
 Riffs are tab in their own section, one note at a time. Normal tab works (`A|-0-2-3h5-|`); with a
-count line above it, the rhythm is known too (not used yet: the app waits for each note):
+count line above it, the tab is drawn in rhythm (the app still waits for each note, however long it takes):
 
 ```
 title: My riff

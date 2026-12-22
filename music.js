@@ -732,6 +732,10 @@
   // 40 ms after the onset plus 120 ms; real recordings showed the strings ring clearer this
   // late, so judging still starts 160 ms after the strum.
   const SETTLE_MS = 160;
+  // A real strum rises this far above the threshold (about 12 dB). The fading tail of a strum can
+  // dip below the threshold and come back, which counts as a new "strum", but it never gets this
+  // loud, so it isn't recorded (it would look like dead strings).
+  const REAL_STRUM_OVER_GATE = 4;
   // A string rings when its pitch stands this far (median over the strum) above the nearby
   // spectrum. Tuned on 36 real recordings (tools/analyze.js): clean strings ended around
   // 21 dB or more but can sit near 16 dB early in a strum; muted or unpressed strings were
@@ -1145,19 +1149,6 @@
     return Math.min(0.3, Math.max(0.09, eighth * 0.6));
   }
 
-  // Matches the strums heard to the pattern's slots and judges them. Used by the strumming
-  // tab and by tools/strum_replay.js, so both judge the same way.
-  //   onsets:  times of the strums heard (AudioContext seconds), in order
-  //   weak:    optional, per onset: marked weak by the detector (see CLICK_DIP_FROM)
-  //   expects: one character per slot of the whole session ('D', 'U' or '-')
-  //   start:   time of slot 0; eighth: slot length; latency: sound delay taken off every strum
-  //   now:     current time, for marking strums not heard (Infinity at the end of a session)
-  //   onTime:  optional on-time window (s), default onTimeWindow(eighth)
-  // A strum belongs to the nearest slot. A strum on an empty slot is extra. When two strums
-  // land on one slot, the one closer to the beat counts and the other is extra (lenient: an
-  // early graze of the strings doesn't spoil the strum that was on time).
-  // Returns { slots: [{expect, result, offset}], judged: [{result, offset}] for each strum
-  // inside the session (in order; offset null for extras), extras, misses }.
   // An onset on an empty beat (the click still plays there) this close after its click is
   // heard is the click, not the strings: either the mic coming back after the phone turned it
   // down for the click (see ONSET_EARLIER_FROM; on real D-DU-UDU recordings 11–19 ms after the
@@ -1167,7 +1158,19 @@
   const CLICK_DIP_FROM = -0.01;
   const CLICK_DIP_TO = 0.04;
 
-  function judgeStrums({ onsets, weak = [], expects, start, eighth, latency, now = Infinity, onTime }) {
+  // Matches the strums heard to the pattern's slots and judges them. Used by the strumming
+  // tab and by tools/strum_replay.js, so both judge the same way.
+  //   onsets:  times of the strums heard (AudioContext seconds), in order
+  //   expects: one character per slot of the whole session ('D', 'U' or '-')
+  //   start:   time of slot 0; eighth: slot length; latency: sound delay taken off every strum
+  //   now:     current time, for marking strums not heard (Infinity at the end of a session)
+  //   onTime:  optional on-time window (s), default onTimeWindow(eighth)
+  // A strum belongs to the nearest slot. A strum on an empty slot is extra. When two strums
+  // land on one slot, the one closer to the beat counts and the other is extra (lenient: an
+  // early graze of the strings doesn't spoil the strum that was on time).
+  // Returns { slots: [{expect, result, offset}], judged: [{result, offset}] for each strum
+  // inside the session (in order; offset null for extras), extras, misses }.
+  function judgeStrums({ onsets, expects, start, eighth, latency, now = Infinity, onTime }) {
     const slots = expects.map(expect => ({ expect, result: null, offset: 0, strum: -1 }));
     const judged = onsets.map(() => null);
     let extras = 0;
@@ -2067,19 +2070,19 @@
   // ======================================================================
 
   const api = {
-    median, upperMedian, joinWithAnd, STROKE_NAMES, changeWeight, pickNextChord,
+    median, upperMedian, STROKE_NAMES, changeWeight, pickNextChord,
     DAILY_GOAL_MINUTES, dayString, shiftDay, currentStreak, bestStreak, countPlayedMinute,
     saneDelay, soundDelayFrom, heardTimeFrom, TYPICAL_MIC_DELAY, metroPosition, metroSlotOfSound,
     metroSlotsOver, strumScreen, clickDelayFrom, calibrationResult, noteHint, stringHint, drillTiming,
-    createClickListener, CHORD_GROUPS, soundName, mutedStringChecks, mutedProminences, chordNote,
+    createClickListener, CHORD_GROUPS, soundName, mutedStringChecks, chordNote,
     MUTED_RING_DB, muteHint, stringsHint,
-    PFC_GRADE_MS, strumProblems, gradeFirstStrum, createChangeGrader, pfcSummary, pfcStringTip,
+    gradeFirstStrum, createChangeGrader, pfcSummary, pfcStringTip,
     MAX_SOUND_DELAY, STRUM_MISS_GRACE, strumRefractory, judgeStrums,
     createOnsetDetector, findToneStart, SLOTS_PER_BAR, COUNT_LABELS, onTimeWindow, drillOnTimeWindow, classifyOffset, strumCoach,
-    createLevelTracker, createStrumJudge, SETTLE_MS, STRING_RING_DB, bandPeakDb, localFloorDb, stringProminences,
-    NOTE_NAMES, STRINGS, CHORDS, CHORD_BY_KEY, LIBRARY, INTERVALS,
+    createLevelTracker, createStrumJudge, REAL_STRUM_OVER_GATE, SETTLE_MS, STRING_RING_DB, bandPeakDb, localFloorDb,
+    NOTE_NAMES, STRINGS, CHORDS, CHORD_BY_KEY, LIBRARY,
     chordTones, midiToFreq, freqToMidi, pitchClass, chordNotesMidi,
-    yin, describePitch, chromaFromSpectrum, cosine, matchChord, openStringCheck, STRING_LABELS,
+    yin, describePitch, chromaFromSpectrum, matchChord, STRING_LABELS,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Music = api;

@@ -5,6 +5,7 @@
 // <Chord>_unpressed-<s>.wav (should be rejected; s = string index, 0 = low E).
 const fs = require('fs'), path = require('path');
 const { readWav } = require('./wav.js');
+const { spectrumDb } = require('./spectrum.js');
 const Music = require('../music.js');
 
 const N = 16384;      // FFT size, same as the app's AnalyserNode
@@ -32,15 +33,7 @@ function stressSignal(x) {
 const RMS_WINDOW = 2048;
 const RECORDINGS_DIR = path.join(__dirname, '..', 'recordings');
 
-// ---------------------------------------------------------------- WAV reading
-
-
-// ---------------------------------------------------------------- spectrum
-
-const { spectrumDb } = require('./spectrum.js');
-
 // ---------------------------------------------------------------- analysis
-
 
 // Runs one take through the same level tracker and strum judge as the app.
 // Returns null for files whose name doesn't start with a known chord.

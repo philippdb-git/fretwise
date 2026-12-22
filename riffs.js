@@ -16,7 +16,7 @@
   const COUNT_LINE = /^[\s|]*(?:\d|[&+]\s*\d)(?:[\s|.]*(?:\d|[&+ea](?![a-z])))+[\s|.]*$/;
   // "x2", "(x2)", "2x"
   const REPEAT = '\\(?(?:[x×]\\s*\\d+|\\d+\\s*[x×])\\)?';
-  const REPEAT_AT_END = new RegExp(`\\s${REPEAT}\\s*$|${'[x×]\\s*\\d+'}\\s*$`, 'i');
+  const REPEAT_AT_END = new RegExp(`\\s${REPEAT}\\s*$|[x×]\\s*\\d+\\s*$`, 'i');
   const REPEAT_AS_BAR = new RegExp(`\\|\\s*${REPEAT}\\s*(?=\\||$)`, 'gi');
   const COUNT_PART = { e: 0.25, '&': 0.5, '+': 0.5, a: 0.75 };
   const STRING_INDEX = { E: 0, A: 1, D: 2, G: 3, B: 4, e: 5 };
@@ -109,34 +109,32 @@
     return { at, bars: bar + 1 };
   }
 
-  // Tab lines ([{ text, number }]) -> { rows: [{ count, strings: [{ name, text }] }], timed,
-  //   beats (per bar), notes: [{ string, fret, row, line (in row.strings), col, width, at (beat, or null) }],
-  //   errors: [{ line, message }] }
-  // Notes are in playing order, col/width say where they are in the text. timed: every note
-  // stands under a count, so its beat is known.
+  // Tab lines ([{ text, number }]) -> { notes: [{ string, fret, at (beat, or null) }], beats (per
+  //   bar), timed, errors: [{ line, message }] }
+  // Notes are in playing order. timed: every note stands under a count, so its beat is known.
   function parseTab(lines, beatsPerBar = 4) {
     const rows = tabRows(lines);
     const notes = [];
     const errors = [];
     let bars = 0;
-    rows.forEach((row, rowIndex) => {
+    rows.forEach(row => {
       const counts = row.count ? readCounts(row.count, beatsPerBar) : null;
       const found = [];
       if (row.otherTuning) errors.push({ line: row.otherTuning, message: TUNING_MESSAGE });
-      row.strings.forEach((string, line) => {
+      row.strings.forEach(string => {
         for (const match of notesText(string.text).matchAll(/\d+/g)) {
           const fret = +match[0];
           if (fret > MAX_FRET) {
             errors.push({ line: string.number, message: `There is no fret ${match[0]}.` });
             continue;
           }
-          found.push({ string: STRING_INDEX[string.name], fret, row: rowIndex, line, col: match.index, width: match[0].length, at: counts && match.index in counts.at ? bars * beatsPerBar + counts.at[match.index] : null, number: string.number });
+          found.push({ string: STRING_INDEX[string.name], fret, col: match.index, width: match[0].length, at: counts && match.index in counts.at ? bars * beatsPerBar + counts.at[match.index] : null, number: string.number });
         }
       });
       found.sort((a, b) => a.col - b.col);
       const together = found.find((note, i) => i > 0 && note.col < found[i - 1].col + found[i - 1].width);
       if (together) errors.push({ line: together.number, message: 'Two notes at the same time: the app can only follow one note at a time.' });
-      notes.push(...found.map(({ number, ...note }) => note));
+      notes.push(...found.map(({ string, fret, at }) => ({ string, fret, at })));
       if (counts) bars += counts.bars;
     });
     // Counts that don't fit or don't go forward: use the order only.
@@ -144,7 +142,6 @@
     if (!timed) notes.forEach(note => { note.at = null; });
     if (!notes.length && !errors.length && lines.length) errors.push({ line: lines[0].number, message: 'There are no notes in this tab.' });
     return {
-      rows: rows.map(row => ({ count: row.count, strings: row.strings.map(({ name, text }) => ({ name, text })) })),
       notes,
       beats: beatsPerBar,
       timed,
