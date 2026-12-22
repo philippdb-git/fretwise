@@ -23,7 +23,7 @@
   const NBSP = '\u00a0';
   // Shown in session recordings, so a replay knows which version judged them (keep in step
   // with VERSION in sw.js).
-  const APP_VERSION = 'v36';
+  const APP_VERSION = 'v37';
 
   // ===================================================================== storage
   // Everything is kept in one localStorage entry. The shape (field names) must stay
@@ -2293,6 +2293,7 @@
     const RUNS_KEPT = 50;          // play-alongs remembered per song
     const STOP_MIN_CHORDS = 4;     // stopping after this many chords still shows a summary
     const TIMES_CHOICES = [1, 2, 4, 8];
+    const ROWS_SHOWN = 2;          // rows of tab on screen while practising a riff
     let run = null;                // the play-along in progress, or null
     let riffRun = null;            // the riff practice in progress, or null
     let lastRiffRecorder = null;
@@ -2409,9 +2410,10 @@
         } else if (section.riff) {
           const tab = element('div', 'tab');
           drawTab(tab, section.riff);
-          const learn = element('button', 'btn primary', `Learn: ${section.name}`);
+          const entry = Songs.songRiffs(song).find(other => other.riff === section.riff);
+          const learn = element('button', 'btn primary', `Learn: ${entry.name}`);
           learn.type = 'button';
-          learn.addEventListener('click', () => startRiff(section));
+          learn.addEventListener('click', () => startRiff(entry));
           row.append(tab, learn);
           shown.add(section.riff);
         } else {
@@ -2493,7 +2495,7 @@
         songs.forEach(song => {
           const bars = song.sections.reduce((sum, section) => sum + section.bars.length * section.repeat, 0);
           const replaces = !editId && state.songs[song.id] ? ' Replaces the version you already have.' : '';
-          box.appendChild(element('p', '', `✓ ${song.title}: ${[bars && count(bars, 'bar'), ...Songs.songRiffs(song).map(({ name, riff }) => `${name} with ${count(riff.notes.length, 'note')}`)].filter(Boolean).join(', ')}.${replaces}`));
+          box.appendChild(element('p', '', `✓ ${song.title}: ${[bars && count(bars, 'bar'), ...Songs.songRiffs(song).map(({ name, riff }) => `${name} with ${count(riff.notes.length, 'note')}`)].filter(Boolean).join(', ')}.${song.ignored ? ` Left out ${count(song.ignored, 'line')} that ${song.ignored === 1 ? "isn't" : "aren't"} tab.` : ''}${replaces}`));
         });
       }
       const ok = !messages.length && !empty;
@@ -2821,38 +2823,80 @@
     }
 
     // ---- riffs: the tab waits for each note
-    // Draws the tab as text, with one element per note. Returns those elements, in order.
+    // Both drawings show all six strings with the high E on top, as in tab books.
+    const VIEW_WIDTH = 320;
+    const LABEL_WIDTH = 20;
+    const STRING_NAMES = ['E', 'A', 'D', 'G', 'B', 'e'];
+    const svgLine = (x1, y1, x2, y2, className) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="${className}"/>`;
+    const svgText = (x, y, text, className) => `<text x="${x}" y="${y}" class="${className}">${text}</text>`;
+
+    // Draws the tab, one .tab-line per row (see Riffs.tabLayout). Returns the notes' elements
+    // in playing order, each with .row = the row it is in.
     function drawTab(container, riff) {
-      container.innerHTML = '';
+      const GAP = 19, NOTE = 10.5;
+      const rows = Riffs.tabLayout(riff);
+      const top = riff.timed ? 34 : 14;
+      const height = top + 5 * GAP + 13;
+      const yOf = string => top + (5 - string) * GAP;
+      const xOf = x => LABEL_WIDTH + 4 + x * (VIEW_WIDTH - LABEL_WIDTH - 10);
+      const right = VIEW_WIDTH - 2;
+      container.innerHTML = rows.map(row => {
+        const strings = STRING_NAMES.map((name, string) =>
+          svgText(8, yOf(string) + 5, name, 'tab-name') + svgLine(LABEL_WIDTH, yOf(string), right, yOf(string), 'tab-string')).join('');
+        const edges = (row.bar ? svgLine(LABEL_WIDTH, yOf(5), LABEL_WIDTH, yOf(0), 'tab-bar') : '') + (row.end ? svgLine(right, yOf(5), right, yOf(0), 'tab-bar') : '');
+        const counts = row.counts.map(({ x, text }) => svgText(xOf(x), 14, text, text === '&' ? 'tab-count' : 'tab-count beat')).join('');
+        const notes = row.notes.map(({ index, x }) => {
+          const { string, fret } = riff.notes[index];
+          return `<g class="tab-note" data-index="${index}"><circle cx="${xOf(x)}" cy="${yOf(string)}" r="${NOTE}"/>${svgText(xOf(x), yOf(string) + 5, fret, '')}</g>`;
+        }).join('');
+        return `<svg class="tab-line" viewBox="0 0 ${VIEW_WIDTH} ${height}" aria-hidden="true">${counts}${strings}${edges}${notes}</svg>`;
+      }).join('');
       const elements = [];
-      riff.rows.forEach((row, rowIndex) => {
-        const pre = element('pre', 'tab-row');
-        if (row.count) pre.appendChild(element('div', 'tab-count', row.count));
-        row.strings.forEach(({ text }, line) => {
-          const lineEl = element('div');
-          let at = 0;
-          riff.notes.forEach((note, i) => {
-            if (note.row !== rowIndex || note.line !== line) return;
-            lineEl.append(text.slice(at, note.col));
-            elements[i] = element('span', 'tab-note', text.substr(note.col, note.width));
-            lineEl.appendChild(elements[i]);
-            at = note.col + note.width;
-          });
-          lineEl.append(text.slice(at));
-          pre.appendChild(lineEl);
-        });
-        container.appendChild(pre);
-      });
+      [...container.children].forEach((line, r) => line.querySelectorAll('.tab-note').forEach(el => {
+        elements[+el.dataset.index] = Object.assign(el, { row: r });
+      }));
       return elements;
     }
 
-    async function startRiff(section) {
+    // The neck with every place the riff uses (grey), the note to play (orange, with its
+    // fret) and the one after it (orange ring). Low frets are on the left.
+    function drawNeck(container, notes, index) {
+      const GAP = 17, TOP = 10;
+      const { from, to } = Riffs.fretRange(notes);
+      const left = LABEL_WIDTH + 20; // room for open strings
+      const width = (VIEW_WIDTH - 4 - left) / (to - from + 1);
+      const yOf = string => TOP + (5 - string) * GAP;
+      const xOf = fret => (fret ? left + (fret - from + 0.5) * width : LABEL_WIDTH + 7);
+      const parts = [];
+      for (let fret = from; fret <= to; fret++) {
+        const x = left + (fret - from + 1) * width;
+        parts.push(svgLine(x, yOf(5), x, yOf(0), 'neck-fret'));
+        // On a long stretch of neck only the frets with markers get a number.
+        if (to - from < 12 || [3, 5, 7, 9, 12, 15, 17, 19, 21, 24].includes(fret)) parts.push(svgText(xOf(fret), TOP + 5 * GAP + 21, fret, 'neck-number'));
+      }
+      parts.push(svgLine(left, yOf(5), left, yOf(0), from === 1 ? 'neck-nut' : 'neck-fret'));
+      STRING_NAMES.forEach((name, string) => {
+        parts.push(svgText(6, yOf(string) + 5, name, 'tab-name'), svgLine(left, yOf(string), VIEW_WIDTH - 4, yOf(string), 'tab-string'));
+      });
+      const dot = (note, className, radius) => `<circle cx="${xOf(note.fret)}" cy="${yOf(note.string)}" r="${radius}" class="${className}"/>`;
+      const now = notes[index];
+      const next = notes[(index + 1) % notes.length];
+      const places = new Map(notes.map(note => [`${note.string}/${note.fret}`, note]));
+      places.forEach(note => parts.push(dot(note, 'neck-place', 5)));
+      const again = next.string === now.string && next.fret === now.fret; // a wider ring around the dot
+      parts.push(dot(next, 'neck-next', again ? 14 : 8), dot(now, 'neck-now', 10));
+      parts.push(svgText(xOf(now.fret), yOf(now.string) + 5, now.fret, 'neck-now-text'));
+      container.innerHTML = `<svg viewBox="0 0 ${VIEW_WIDTH} ${TOP + 5 * GAP + 27}" aria-hidden="true">${parts.join('')}</svg>`;
+    }
+
+    // entry: { name, riff } from Songs.songRiffs.
+    async function startRiff(entry) {
       if (!(await startMic())) return;
       if (run || riffRun || currentTab !== 'drills' || byId('gSong').hidden) return; // left meanwhile
       const song = readSong(openId);
-      const midis = section.riff.notes.map(note => Riffs.noteMidi(note, song.capo));
+      const midis = entry.riff.notes.map(note => Riffs.noteMidi(note, song.capo));
       riffRun = {
-        song, name: section.name, notes: section.riff.notes, midis,
+        song, name: entry.name, notes: entry.riff.notes, midis,
         follower: Riffs.createNoteFollower(Engine.ctx.sampleRate, midis),
         events: [],
         index: 0,      // the note being waited for
@@ -2865,7 +2909,7 @@
       byId('rCapo').textContent = `Capo on fret ${song.capo}`;
       byId('rHeard').textContent = NBSP;
       byId('rHeard').className = 'riff-heard';
-      riffRun.elements = drawTab(byId('rTab'), section.riff);
+      riffRun.elements = drawTab(byId('rTab'), entry.riff);
       panel('riff');
       window.scrollTo(0, 0);
       showNote();
@@ -2881,9 +2925,10 @@
         el.classList.toggle('played', i < index);
         el.classList.toggle('cur', i === index);
       });
-      // Keep the note in view when the tab is wider than the screen (only the tab scrolls).
-      const box = elements[index].closest('.tab-row');
-      box.scrollLeft = elements[index].offsetLeft - box.clientWidth / 2;
+      drawNeck(byId('rNeck'), notes, index);
+      // Two rows at a time, so everything stays on the screen in a long riff.
+      const page = Math.floor(elements[index].row / ROWS_SHOWN);
+      [...byId('rTab').children].forEach((line, r) => line.classList.toggle('off', Math.floor(r / ROWS_SHOWN) !== page));
     }
 
     function nextNote() {

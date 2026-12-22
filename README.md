@@ -95,7 +95,9 @@ title: My riff
 A | . . . . 2 . . . |
 E | 0 . 3 . . . 0 . |
 ```
-`1 e & a` works for sixteenth notes. A string that comes up again starts the next row.
+`1 e & a` works for sixteenth notes. A string that comes up again, or an empty line, starts the next row.
+Pasted tab may have text around it (chord names, `PM----|`, remarks): it is left out, and the app says how many lines.
+Only standard tuning: tab for drop D and other tunings is refused.
 
 (The remarks behind the bars in the first example are only explanations; comments in a song file go on their own line, starting with `#`.)
 Chords are the keys in `music.js`, for example `G`, `G-big`, `G5-rock`, `F` (mini F), `F-barre`, `G/B`.

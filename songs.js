@@ -69,6 +69,7 @@
   // Lines ([{ text, number }]) of one song -> the song:
   // { id, title, artist, bpm, time, beats (per bar), capo, pattern, text,
   //   sections: [{ name, repeat, bars: [[{ key, beats }]], riff }], errors: [{ line, message }] }
+  // ignored: number of lines left out because they are only text around a tab.
   // A section holds either bars of chords, or a riff as tab (riff: see Riffs.parseTab, else null).
   function parseSong(lines) {
     const settings = {};
@@ -78,16 +79,23 @@
 
     // Settings first, so the time signature is known wherever it is written.
     const music = [];
+    const hasTab = lines.some(line => Riffs.isTabLine(line.text) || Riffs.isOtherTuning(line.text));
+    const ignored = []; // lines around a tab that aren't tab (only with tab in the song)
     lines.forEach(line => {
       const text = line.text.trim();
       if (!text || text.startsWith('#')) return;
-      const setting = /^([a-z]+)\s*:\s*(.*)$/i.exec(text);
+      const setting = /^([a-z]{2,})\s*:\s*(.*)$/i.exec(text);
       if (!setting) {
         music.push(line);
         return;
       }
       const name = setting[1].toLowerCase();
-      if (!SETTINGS.includes(name)) fail(line, `Unknown setting "${setting[1]}". Known: ${SETTINGS.join(', ')}.`);
+      if (!SETTINGS.includes(name) && !setting[2]) music.push({ ...line, text: `[${setting[1]}]` }); // "Intro:"
+      else if (name === 'tuning' && hasTab) {
+        if (/standard|^\s*e\s*a\s*d\s*g\s*b\s*e\s*$/i.test(setting[2])) ignored.push(line);
+        else fail(line, Riffs.TUNING_MESSAGE);
+      } else if (!SETTINGS.includes(name) && hasTab) ignored.push(line);
+      else if (!SETTINGS.includes(name)) fail(line, `Unknown setting "${setting[1]}". Known: ${SETTINGS.join(', ')}.`);
       else settings[name] = { value: setting[2].trim(), line };
     });
     const valueOf = name => (settings[name] ? settings[name].value : '');
@@ -127,6 +135,15 @@
       if (Riffs.isTabLine(line.text)) {
         if (!sections.length) sections.push({ name: 'Riff', repeat: 1, bars: [], tab: [], line });
         sections[sections.length - 1].tab.push(line);
+        return;
+      }
+      if (hasTab && Riffs.isOtherTuning(line.text)) {
+        fail(line, Riffs.TUNING_MESSAGE);
+        return;
+      }
+      // Pasted tab comes with text around it: chord names, "PM----|", remarks.
+      if (hasTab && !Riffs.looksLikeNotes(line.text) && !/^\|\s*[A-Z%]/.test(text)) {
+        ignored.push(line);
         return;
       }
       if (!text.startsWith('|')) {
@@ -198,6 +215,7 @@
       artist: valueOf('artist'),
       bpm, time, beats, capo, pattern,
       sections: sections.map(({ name, repeat, bars, riff }) => ({ name, repeat, bars, riff })),
+      ignored: ignored.length,
       errors: errors.sort((a, b) => a.line - b.line),
       text: cleanText(lines.map(line => line.text).join('\n')),
     };
@@ -278,11 +296,14 @@
     return parts;
   }
 
-  // The riffs of a song, each once: [{ name, index (in song.sections), riff }]
+  // The riffs of a song, each once: [{ name, index (in song.sections), riff }]. A second riff
+  // with the same section name is called "Riff 2", so their results stay apart.
   function songRiffs(song) {
     const riffs = [];
     song.sections.forEach(({ name, riff }, index) => {
-      if (riff && !riffs.some(other => other.riff === riff)) riffs.push({ name, index, riff });
+      if (!riff || riffs.some(other => other.riff === riff)) return;
+      const named = riffs.filter(other => song.sections[other.index].name.toLowerCase() === name.toLowerCase()).length;
+      riffs.push({ name: named ? `${name} ${named + 1}` : name, index, riff });
     });
     return riffs;
   }

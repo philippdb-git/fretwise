@@ -976,18 +976,38 @@ button.slot { min-height: 72px; }
 .btn:disabled { opacity: .45; }
 
 /* ---------------------------------------------------------------- riffs */
-.tab { display: flex; flex-direction: column; gap: 10px; }
+.tab { display: flex; flex-direction: column; gap: 8px; }
+.tab-line, .neck svg { display: block; width: 100%; height: auto; }
+.tab-line.off { display: none; }
+.tab-line text, .neck text { text-anchor: middle; font-family: var(--font); }
+.tab-string { stroke: var(--muted); stroke-width: 1; opacity: .55; }
+.tab-bar { stroke: var(--ink); stroke-width: 2; }
+.tab-name { fill: var(--muted); font-size: 13px; font-weight: 700; }
+.tab-count { fill: var(--muted); font-size: 13px; }
+.tab-count.beat { fill: var(--ink); font-size: 15px; font-weight: 800; }
+.tab-note circle { fill: var(--surface); stroke: var(--ink); stroke-width: 1.5; }
+.tab-note text { fill: var(--ink); font-size: 14px; font-weight: 800; }
+.tab-note.played circle { fill: var(--good); stroke: var(--good); }
+.tab-note.cur circle { fill: var(--accent); stroke: var(--accent); stroke-width: 5; }
+.tab-note.played text, .tab-note.cur text { fill: #fff; }
+.neck-fret { stroke: var(--line); stroke-width: 2; }
+.neck-nut { stroke: var(--ink); stroke-width: 5; }
+.neck-number { fill: var(--muted); font-size: 12px; font-weight: 600; }
+.neck-place { fill: #A9B4BF; }
+.neck-next { fill: var(--surface); stroke: var(--accent); stroke-width: 2.5; }
+.neck-now { fill: var(--accent); }
+.neck-now-text { fill: #fff; font-size: 13px; font-weight: 800; }
+/* The tab example in the help text. */
 .tab-row {
-  position: relative; margin: 0; padding: 8px; overflow-x: auto;
-  border-radius: 12px; background: var(--bg); border: 1px solid var(--line);
-  font: 650 13px/1.75 ui-monospace, "Roboto Mono", Menlo, Consolas, monospace;
+  margin: 0 0 8px; padding: 8px; overflow-x: auto; border-radius: 12px; background: var(--bg); border: 1px solid var(--line);
+  font: 650 13px/1.6 ui-monospace, "Roboto Mono", Menlo, Consolas, monospace;
 }
-.tab-count { color: var(--muted); font-weight: 400; }
-.tab-note { font-weight: 800; border-radius: 5px; }
-.tab-note.played { color: #fff; background: var(--good); }
-.tab-note.cur { color: #fff; background: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
-.riff-next { text-align: center; }
+.riff-next { display: flex; align-items: center; justify-content: center; gap: 14px; }
+.riff-next .chord-name { font-size: 3rem; line-height: 1; }
 .riff-where { font-size: 1.25rem; font-weight: 700; }
-.riff-heard { display: grid; place-items: center; text-align: center; font-size: 1.15rem; font-weight: 700; min-height: 3.2rem; border-radius: 12px; padding: 8px; }
+.riff-heard { display: grid; place-items: center; text-align: center; font-size: 1.05rem; font-weight: 700; min-height: 2.9rem; line-height: 1.25; }
 .riff-heard.good { color: var(--good); font-size: 1.5rem; }
 .riff-heard.bad { color: var(--bad); }
+#gRiff { gap: 10px; }
+.run-buttons { display: flex; gap: 6px; }
+.run-buttons .btn { padding: 0 12px; }

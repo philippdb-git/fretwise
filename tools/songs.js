@@ -34,7 +34,7 @@ files.forEach(file => {
     texts.push(Songs.withId(song.text, id));
     const parts = [...Songs.songParts(song), ...Songs.songRiffs(song)].map(p => p.name);
     const seconds = Songs.totalBeats(Songs.songSlots(song)) * 60 / song.bpm;
-    console.log(`${song.errors.length ? 'MISTAKES' : 'ok      '} ${song.title}${song.artist ? ` (${song.artist})` : ''}: ${parts.join(', ')}, ${song.bpm} BPM${seconds ? `, ${Songs.clockText(seconds)}` : ''}`);
+    console.log(`${song.errors.length ? 'MISTAKES' : 'ok      '} ${song.title}${song.artist ? ` (${song.artist})` : ''}: ${parts.join(', ')}, ${song.bpm} BPM${seconds ? `, ${Songs.clockText(seconds)}` : ''}${song.ignored ? ` (left out ${song.ignored} lines that aren't tab)` : ''}`);
   });
 });
 

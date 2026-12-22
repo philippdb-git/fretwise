@@ -62,8 +62,47 @@ check('chords and tab in one section', mistakes('[V]\n| G |\nA|-0-|'), ['4: "V" 
 const mixed = parse('[Riff]\nA|-0-|\n[Verse]\n| G | D |\n[Riff]\n[Verse]');
 check('riffs and chords in one song', [mixed.errors, Songs.songParts(mixed).map(p => p.name), Songs.songRiffs(mixed).map(r => [r.name, r.index])], [[], ['Verse'], [['Riff', 0]]]);
 check('...the play-along leaves the riffs out', Songs.songSlots(mixed).map(s => s.key).join(' '), 'G D G D');
+
+// Pasted tab as found in the wild.
+const read = text => { const s = parse(text); return s.errors.length ? s.errors.map(e => `${e.line}: ${e.message.slice(0, 26)}`) : [plain(s.sections[0].riff), s.ignored]; };
+check('repeat marks and remarks behind the last bar line are not notes',
+  ['| (x2)', '| 2x', '|x2|', '| (play 2 times)', '| x4 times', '| Riff 1', '  x3', ''].map(end => read('A|-0-3-' + end)[0]), new Array(8).fill('A0 A3'));
+check('...but an unclosed last bar is', read('A|-0-3-|-5-7-')[0], 'A0 A3 A5 A7');
+check('drop D is refused, not misread', read('e|---|\nB|---|\nG|---|\nD|---|\nA|--3|\nD|0--|'), ['7: This tab is for another tu']);
+check('so are flat tunings', [read('Eb|-0-|\nBb|---|')[0], read('Tuning: D A D G A D\nA|-0-|')[0]], ['2: This tab is for another tu', '2: This tab is for another tu']);
+check('standard tuning may be written down', read('Tuning: Standard\nA|-0-|'), ['A0', 1]);
+check('an empty line starts the next row', read('A|-0---3---|\n\nE|---3---1-|')[0], 'A0 A3 E3 E1');
+check('text around the tab is left out', read('Intro:\n   Em      G\nA|-0-2-|\nPM----|\nlet ring\n\nE|-3-0-|'), ['A0 A2 E3 E0', 3]);
+check('...but never a line that may hold notes', read('A|-0-2-|\nE  0 . 3 . 5'), ['3: Can\'t read "E  0 . 3 . 5".']);
+check('chords next to a riff are still checked', parse('[Riff]\nA|-0-|\n[V]\n| Q |').errors.map(e => e.line), [5]);
+check('labels like "e-|" and "A:"', [read('e-|-0-|')[0], read('A:-0-2-|')[0]], ['e0', 'A0 A2']);
+check('E right above B is the high E', read('E|-3-|\nB|---|')[0], 'e3');
+const beats = text => (r => [r.timed, r.notes.map(n => n.at)])(riffOf(text));
+check('a pickup before the first 1', beats('   4 & 1 & 2 &\nA| 0 2 3 5     |'), [true, [3, 3.5, 4, 4.5]]);
+check('counts that go past the bar: order only', beats('   1 2 3 4 5 6 7 8\nA| 0 . 2 . 3 . 5 .|'), [false, [null, null, null, null]]);
+check('a repeat mark behind the counts', beats('   1 2 3 4   x2\nA| 0 2 3 5 |')[0], true);
+check('two riffs of one name get their own names', Songs.songRiffs(parse('[Riff]\nA|-0-|\n[Riff]\nA|-2-|\n[Riff]')).map(r => r.name), ['Riff', 'Riff 2']);
 check('names', [Riffs.midiName(Riffs.noteMidi(riff.notes[2])), Riffs.midiName(Riffs.noteMidi(riff.notes[2], 2)), Riffs.notePlace(riff.notes[2]), Riffs.notePlace(two.notes[0])],
   ['G', 'A', 'A string, fret 10', 'open low E string']);
+
+// ---------------------------------------------------------------- drawing
+console.log('\nWhere the notes are drawn');
+const layout = r => Riffs.tabLayout(r).map(row => row.notes.map(n => n.index).join(','));
+check('a bar per row', layout(riff), ['0,1,2,3,4', '5,6']);
+check('counts at each half beat', Riffs.tabLayout(riff)[1].counts.map(c => c.text).join(' '), '1 & 2 & 3 & 4 &');
+check('a note stands under its count', (row => row.notes[2].x === row.counts[4].x)(Riffs.tabLayout(riff)[0]), true);
+const sixteenths = riffOf('    1 e & a 2 e & a 3 e & a 4 e & a\nA | 0 2 3 . . . . . 5 . . . . . . 7 |');
+check('sixteenths in a row: half a bar per row', [layout(sixteenths), Riffs.tabLayout(sixteenths).map(r => r.bar)], [['0,1,2', '3,4'], [true, false]]);
+const waltz = parse('time: 3/4\n    1 e & a 2 e & a 3 e & a\nA | 0 2 . . . . . . 3 . . . |').sections[0].riff;
+check('...in 3/4: two beats and one', Riffs.tabLayout(waltz).map(r => r.counts.map(c => c.text).join('')), ['1&2&', '3&']);
+check('without rhythm: evenly spaced, rows of similar length', Riffs.tabLayout(riffOf('A|-0-1-2-3-4-5-6-7-8-|')).map(r => r.notes.length), [5, 4]);
+check('bar lines only where bars start and end', Riffs.tabLayout(sixteenths).map(r => [r.bar, r.end]), [[true, false], [false, true]]);
+check('every note is drawn once, inside the row', [riff, two, sixteenths, waltz, normal.sections[0].riff].every(r => {
+  const all = Riffs.tabLayout(r).flatMap(row => row.notes);
+  return all.length === r.notes.length && all.every((n, i) => n.index === i && n.x > 0 && n.x < 1);
+}), true);
+check('frets shown on the neck', [[2, 10], [0], [7, 9], [0, 3]].map(f => Riffs.fretRange(f.map(fret => ({ fret })))),
+  [{ from: 1, to: 10 }, { from: 1, to: 5 }, { from: 7, to: 11 }, { from: 1, to: 5 }]);
 
 // ---------------------------------------------------------------- following synthetic notes
 console.log('\nFollowing the notes (synthetic)');
@@ -98,6 +137,9 @@ check('a wrong note is reported once, and the right one still counts', tell(foll
 check('a wrong note between the last and the next, held for long', tell(follow([45, 50], play([45, 47, 50], { gap: 0.7 }))), '+45 !47 +50');
 check('...but not when it only passes by', tell(follow([45, 50], play([45, 47, 50], { gap: 0.2 }))), '+45 +50');
 check('the right note an octave higher counts', tell(follow([45, 48], play([57, 48]))), '+45 +48');
+check('the right note two octaves away counts too', tell(follow([64, 67], play([40, 43]))), '+64 +67');
+const ringing = play([45]).subarray(Math.round(0.9 * SR)); // starts in the middle of the note
+check('one sound counts once, even if it rang before the start', tell(follow([45, 45, 45, 50], ringing)), '+45');
 check('rounds go on', follow([45, 48], play([45, 48, 45, 48])).map(e => `${e.round}.${e.index}`), ['0.0', '0.1', '1.0', '1.1']);
 check('silence and room noise: nothing', follow([45], play([])), []);
 const skipper = Riffs.createNoteFollower(SR, [45, 61, 48]);
@@ -106,6 +148,12 @@ const half = Math.round(1.15 * SR);
 const events = skipper.feed(soundOf.subarray(0, half));
 skipper.skip();
 check('skipping a note', tell([...events, ...skipper.feed(soundOf.subarray(half))]), '+45 +48');
+
+const ringOn = Riffs.createNoteFollower(SR, [45, 47, 45]);
+const long = play([45], { gap: 1.2 });
+const firstPart = ringOn.feed(long.subarray(0, half));
+ringOn.skip();
+check('after a skip, a note still ringing does not count', tell([...firstPart, ...ringOn.feed(long.subarray(half))]), '+45');
 
 // ---------------------------------------------------------------- real recordings
 console.log('\nReal recordings');
@@ -119,6 +167,18 @@ const recording = (name, from, midis) => {
 const free = recording('riff_free_7notes.wav', 9.3, riff.notes.map(n => Riffs.noteMidi(n)));
 if (free) check('14 rounds at a free tempo, then one real wrong note (A)', free, [98, [45]]);
 else console.log('skipped: recordings/riff_free_7notes.wav is not here');
+// Started at any moment, also while an E rings: one pick isn't taken for the double E.
+const file = path.join(__dirname, '..', 'recordings', 'riff_free_7notes.wav');
+if (fs.existsSync(file)) {
+  const { x, rate } = readWav(file);
+  const tooFast = [];
+  for (let from = 9.8; from < 40; from += 1.5) {
+    const right = follow([52, 52, 55], x.subarray(Math.round(from * rate), Math.round((from + 3) * rate)), rate).filter(e => e.type === 'right');
+    if (right.length > 1 && right[1].time - right[0].time < 0.15) tooFast.push(from);
+  }
+  // 11.3 s stays: there a second attack follows 0.22 s after the pick, just like a quick repeat.
+  check('one pick does not count as two notes, wherever the app starts listening', tooFast, [11.3]);
+}
 const click = recording('riff_click60_6notes.wav', 4.2, [52, 55, 52, 50, 48, 47]);
 if (click) check('5½ rounds with the metronome running', click, [33, []]);
 else console.log('skipped: recordings/riff_click60_6notes.wav is not here');

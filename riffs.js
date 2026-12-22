@@ -10,27 +10,65 @@
   // ======================================================================
 
   const MAX_FRET = 24;
-  const STRING_LINE = /^\s*([eEBGDAbgda])\s*\|/;
-  // "1 e & a 2 e & a": the counts above the strings (optional).
-  const COUNT_LINE = /^\s*\|?\s*1[\s\d&+ea|.]*$/;
+  // "A|--0--", "A |", "e-|", "A:--0--"
+  const STRING_LINE = /^\s*([eEBGDAbgda])(?:[-\s]*\||\s*:\s*(?=[-.\d|]))/;
+  // "1 e & a 2 e & a": the counts above the strings (optional). May start with a pickup ("4 & 1 &").
+  const COUNT_LINE = /^[\s|]*(?:\d|[&+]\s*\d)(?:[\s|.]*(?:\d|[&+ea](?![a-z])))+[\s|.]*$/;
+  // "x2", "(x2)", "2x"
+  const REPEAT = '\\(?(?:[x×]\\s*\\d+|\\d+\\s*[x×])\\)?';
+  const REPEAT_AT_END = new RegExp(`\\s${REPEAT}\\s*$|${'[x×]\\s*\\d+'}\\s*$`, 'i');
+  const REPEAT_AS_BAR = new RegExp(`\\|\\s*${REPEAT}\\s*(?=\\||$)`, 'gi');
   const COUNT_PART = { e: 0.25, '&': 0.5, '+': 0.5, a: 0.75 };
   const STRING_INDEX = { E: 0, A: 1, D: 2, G: 3, B: 4, e: 5 };
 
-  const isTabLine = text => STRING_LINE.test(text) || COUNT_LINE.test(text);
+  const blank = part => ' '.repeat(part.length);
+  const isCountLine = text => COUNT_LINE.test(text.replace(REPEAT_AT_END, blank));
+  const isTabLine = text => STRING_LINE.test(text) || isCountLine(text);
+
+  // A line that isn't tab but seems to hold notes, so leaving it out could lose some.
+  const looksLikeNotes = text => /\d/.test(text) && /--|\||\.\s+\.|\.\s+\d|\d\s+\./.test(text);
+  // "Eb|---": a string tuned to a sharp or flat note.
+  const isOtherTuning = text => /^\s*[A-Ga-g][#b♯♭]\s*[-|:]/.test(text);
+  const TUNING_MESSAGE = 'This tab is for another tuning. The app only knows standard tuning (E A D G B e).';
+
+  // The part of a string line that holds notes, everything else blanked (same columns).
+  function notesText(text) {
+    const start = STRING_LINE.exec(text)[0].length;
+    let body = text.slice(start);
+    // Behind the last bar line: more notes ("|-0-2-|-3-"), or a remark ("| play twice").
+    const lastBar = body.lastIndexOf('|');
+    const rest = body.slice(lastBar + 1);
+    if (lastBar >= 0 && !(/[-.]/.test(rest) && /^[-.\d\shpbrxt/\\~^()<>*=:]*$/i.test(rest))) {
+      body = body.slice(0, lastBar + 1) + blank(rest);
+    }
+    return blank(text.slice(0, start)) + body
+      .replace(REPEAT_AS_BAR, blank)
+      .replace(REPEAT_AT_END, blank)
+      .replace(/[br^]\s*\(?\d+\)?/gi, blank)    // where a bend goes to: not picked
+      .replace(/\(\s*\d+\s*\)/g, blank);        // a note that is still ringing
+  }
 
   // Groups tab lines into rows: strings that sound at the same time, with their count line.
-  // A string that comes up again starts the next row (under the same count line).
+  // A string that comes up again starts the next row (under the same count line), and so does
+  // a gap (an empty line or text) between the lines.
   function tabRows(lines) {
     const rows = [];
     let row = null;
     let count = null;
+    let before = null; // line number of the tab line before
     const startRow = () => rows.push(row = { count, strings: [] });
     lines.forEach(line => {
       const text = line.text.replace(/\t/g, '    ').replace(/\s+$/, '');
+      const gap = before != null && line.number > before + 1;
+      before = line.number;
       if (!STRING_LINE.test(text)) {
         count = text;
         row = null;
         return;
+      }
+      if (gap && row) {
+        count = null;
+        row = null;
       }
       if (!row) startRow();
       const letter = STRING_LINE.exec(text)[1];
@@ -40,19 +78,27 @@
       if (name.toUpperCase() === 'E' && names === 'EBGDA') {
         row.strings[0].name = 'e';
         name = 'E';
+      } else if (names === 'EBGDA') {
+        row.otherTuning = line.number; // the sixth string isn't an E, like "D|" in drop D
       }
+      // Tabs go from the high to the low strings: an E right above B is the high one.
+      if (name === 'B' && names === 'E') row.strings[0].name = 'e';
       if (row.strings.some(s => s.name === name)) startRow();
       row.strings.push({ name, text, number: line.number });
     });
     return rows;
   }
 
-  // Beat of every count in a count line: { at: { column: beat }, bars }.
-  function readCounts(text, beatsPerBar) {
+  // Beat of every count in a count line: { at: { column: beat }, bars }, or null if it
+  // doesn't fit the time signature. Counts before the first 1 are a pickup in a bar of its own.
+  function readCounts(line, beatsPerBar) {
+    const text = line.replace(REPEAT_AT_END, blank);
     const at = {};
-    let bar = -1, beat = 0;
+    const pickup = !/^[\s|]*1(?!\d)/.test(text);
+    let bar = pickup ? 0 : -1, beat = beatsPerBar - 1;
     for (const match of text.matchAll(/\d+|[&+ea]/g)) {
       if (/\d/.test(match[0])) {
+        if (+match[0] < 1 || +match[0] > beatsPerBar) return null;
         beat = +match[0] - 1;
         if (beat === 0) bar++;
         at[match.index] = bar * beatsPerBar + beat;
@@ -64,7 +110,7 @@
   }
 
   // Tab lines ([{ text, number }]) -> { rows: [{ count, strings: [{ name, text }] }], timed,
-  //   notes: [{ string, fret, row, line (in row.strings), col, width, at (beat, or null) }],
+  //   beats (per bar), notes: [{ string, fret, row, line (in row.strings), col, width, at (beat, or null) }],
   //   errors: [{ line, message }] }
   // Notes are in playing order, col/width say where they are in the text. timed: every note
   // stands under a count, so its beat is known.
@@ -76,14 +122,9 @@
     rows.forEach((row, rowIndex) => {
       const counts = row.count ? readCounts(row.count, beatsPerBar) : null;
       const found = [];
+      if (row.otherTuning) errors.push({ line: row.otherTuning, message: TUNING_MESSAGE });
       row.strings.forEach((string, line) => {
-        const start = string.text.indexOf('|') + 1;
-        const blank = part => ' '.repeat(part.length);
-        const body = blank(string.text.slice(0, start)) + string.text.slice(start)
-          .replace(/[x×]\s*\d+\s*$/i, blank)        // "x4" at the end of the line
-          .replace(/[br^]\s*\(?\d+\)?/gi, blank)    // where a bend goes to: not picked
-          .replace(/\(\s*\d+\s*\)/g, blank);        // a note that is still ringing
-        for (const match of body.matchAll(/\d+/g)) {
+        for (const match of notesText(string.text).matchAll(/\d+/g)) {
           const fret = +match[0];
           if (fret > MAX_FRET) {
             errors.push({ line: string.number, message: `There is no fret ${match[0]}.` });
@@ -98,13 +139,71 @@
       notes.push(...found.map(({ number, ...note }) => note));
       if (counts) bars += counts.bars;
     });
+    // Counts that don't fit or don't go forward: use the order only.
+    const timed = notes.length > 0 && notes.every((note, i) => note.at != null && (i === 0 || note.at > notes[i - 1].at));
+    if (!timed) notes.forEach(note => { note.at = null; });
     if (!notes.length && !errors.length && lines.length) errors.push({ line: lines[0].number, message: 'There are no notes in this tab.' });
     return {
       rows: rows.map(row => ({ count: row.count, strings: row.strings.map(({ name, text }) => ({ name, text })) })),
       notes,
-      timed: notes.length > 0 && notes.every(note => note.at != null),
+      beats: beatsPerBar,
+      timed,
       errors,
     };
+  }
+
+  // Where to draw the notes: rows that fit a phone's width.
+  // With rhythm: one bar per row (half a bar when notes follow each other in sixteenths), notes
+  // and counts at their beat. Without: up to NOTES_PER_ROW evenly spaced notes per row.
+  // [{ notes: [{ index (in riff.notes), x }], counts: [{ x, text }], bar (starts a bar),
+  //    end (ends a bar) }], x: 0..1
+  const NOTES_PER_ROW = 8;
+  function tabLayout(riff) {
+    const { notes } = riff;
+    if (!riff.timed) {
+      const rowCount = Math.ceil(notes.length / NOTES_PER_ROW);
+      const perRow = Math.ceil(notes.length / rowCount);
+      return Array.from({ length: rowCount }, (_, r) => ({
+        notes: notes.slice(r * perRow, (r + 1) * perRow).map((_, k) => ({ index: r * perRow + k, x: (k + 0.5) / perRow })),
+        counts: [],
+        bar: r === 0,
+        end: r === rowCount - 1,
+      }));
+    }
+    const dense = notes.some((note, i) => i > 0 && note.at - notes[i - 1].at < 0.5);
+    const rowsPerBar = dense ? 2 : 1;
+    const firstHalf = dense ? Math.ceil(riff.beats / 2) : riff.beats; // 3/4: two beats, then one
+    const bars = Math.floor(notes[notes.length - 1].at / riff.beats) + 1;
+    const rows = [];
+    for (let bar = 0; bar < bars; bar++) {
+      for (let half = 0; half < rowsPerBar; half++) {
+        const from = bar * riff.beats + (half ? firstHalf : 0);
+        const to = half || !dense ? (bar + 1) * riff.beats : from + firstHalf;
+        const x = beat => (beat - from + 0.25) / (firstHalf + 0.15); // a little room on both sides
+        const counts = [];
+        for (let beat = from; beat < to; beat += 0.5) {
+          counts.push({ x: x(beat), text: Number.isInteger(beat) ? String(beat % riff.beats + 1) : '&' });
+        }
+        rows.push({
+          notes: notes.map((note, index) => ({ index, x: x(note.at), at: note.at }))
+            .filter(note => note.at >= from && note.at < to).map(({ index, x: place }) => ({ index, x: place })),
+          counts,
+          bar: half === 0,
+          end: half === rowsPerBar - 1,
+        });
+      }
+    }
+    return rows;
+  }
+
+  // The part of the neck a riff needs: { from, to } = lowest and highest fret shown (from 1).
+  const MIN_FRETS_SHOWN = 5;
+  function fretRange(notes) {
+    const frets = notes.map(note => note.fret).filter(fret => fret > 0);
+    if (!frets.length) return { from: 1, to: MIN_FRETS_SHOWN };
+    let from = Math.min(...frets);
+    if (from <= 3) from = 1; // near the nut: show it from the nut
+    return { from, to: Math.max(...frets, from + MIN_FRETS_SHOWN - 1) };
   }
 
   const noteMidi = (note, capo = 0) => Music.STRINGS[note.string].midi + note.fret + capo;
@@ -131,11 +230,14 @@
   const START_PEAK_DB = -20;
   const NEW_ATTACK_S = 0.12;    // a repeated note needs an attack at least this long after the last
 
+  const OWN_ATTACK_S = 0.3;     // an attack longer ago than this wasn't the note's own pick
+  const EARLY_S = 0.1;          // a note heard without an attack can come this long before its pick
+
   // midis: the notes of the riff, played round after round. feed(samples) takes all mic
   // samples in order and returns what happened:
   //   { type: 'right', index, round, midi, time } or { type: 'wrong', index, round, midi, time }
-  // (time in seconds of audio fed). Lenient on purpose: the right note in another octave
-  // counts, and so does any way of getting to a note (picked, hammered, slid).
+  // (time in seconds of audio fed). Lenient on purpose: the right note in any octave counts,
+  // and so does any way of getting to a note (picked, hammered, slid).
   function createNoteFollower(sampleRate, midis) {
     const detector = Music.createOnsetDetector(sampleRate, { refractory: 0.1 });
     const ring = new Float32Array(WINDOW);
@@ -147,10 +249,12 @@
     let position = 0;          // notes played right so far
     let attack = -Infinity;    // time of the latest attack
     let usedAttack = -Infinity; // the attack that belongs to the last right note
+    let afterSkip = false;     // a skipped note: what still rings doesn't count
     let reported = null;       // wrong note already reported for this attack: { midi, attack }
 
     const near = (reading, midi) => reading != null && Math.abs(reading - midi) < TOLERANCE;
-    const sameNote = (reading, midi) => near(reading, midi) || near(reading, midi + 12) || near(reading, midi - 12);
+    // The same note in any octave.
+    const sameNote = (reading, midi) => reading != null && near(reading, midi + 12 * Math.round((reading - midi) / 12));
     const samePitchClass = (a, b) => (a - b) % 12 === 0;
 
     function readPitch() {
@@ -180,21 +284,25 @@
       const round = Math.floor(position / midis.length);
       const wanted = midis[index];
       const previous = position ? midis[(position - 1) % midis.length] : null;
-      const newAttack = attack >= usedAttack + NEW_ATTACK_S;
+      const newAttack = afterSkip ? attack > usedAttack : attack >= usedAttack + NEW_ATTACK_S;
 
       const right = readings.slice(-4).filter(reading => sameNote(reading, wanted)).length >= RIGHT_READINGS;
       // The same note again (or its octave) must be played again, not just ring on.
-      if (right && (previous == null || !samePitchClass(previous, wanted) || newAttack)) {
+      if (right && (newAttack || !afterSkip && (previous == null || !samePitchClass(previous, wanted)))) {
         events.push({ type: 'right', index, round, midi: wanted, time });
         position++;
-        usedAttack = attack;
+        // Without an attack of its own (a slide, or already ringing at the start), this moment
+        // stands in for it, so the same sound can't count twice. Its pick may still follow: a
+        // finger landing on the string can sound the note just before.
+        usedAttack = newAttack && time - attack < OWN_ATTACK_S ? attack : time + EARLY_S;
+        afterSkip = false;
         readings = [];
         reported = null;
         return;
       }
 
       const last = readings[readings.length - 1];
-      if (last == null || !newAttack) return;
+      if (last == null || !newAttack || attack === -Infinity) return;
       const heard = Math.round(last);
       if (samePitchClass(heard, wanted) || (previous != null && samePitchClass(heard, previous))) return;
       if (reported && reported.midi === heard && reported.attack === attack) return;
@@ -211,7 +319,8 @@
       // Moves on without the note (it isn't recognised, or too hard for now).
       skip() {
         position++;
-        usedAttack = attack;
+        usedAttack = filled / sampleRate;
+        afterSkip = true;
         readings = [];
         reported = null;
       },
@@ -262,7 +371,7 @@
     };
   }
 
-  const api = { isTabLine, parseTab, noteMidi, midiName, notePlace, createNoteFollower, riffSummary };
+  const api = { isTabLine, looksLikeNotes, isOtherTuning, TUNING_MESSAGE, parseTab, tabLayout, fretRange, noteMidi, midiName, notePlace, createNoteFollower, riffSummary };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Riffs = api;
 })(typeof window !== 'undefined' ? window : globalThis);
