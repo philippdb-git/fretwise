@@ -203,6 +203,7 @@
         fail(section.line, `The section "${section.name}" has no bars.`);
       }
     });
+    nameSections(sections);
     if (!sections.length && !errors.length) errors.push({ line: lines[0].number, message: 'The song has no bars yet, like "| G | D | Em | C |", and no tab.' });
     if (sections.length && !errors.length && !sections.some(s => s.riff || s.bars.some(bar => bar.some(chord => chord.key)))) {
       errors.push({ line: sections[0].line.number, message: 'The song has no chords.' });
@@ -219,6 +220,24 @@
       errors: errors.sort((a, b) => a.line - b.line),
       text: cleanText(lines.map(line => line.text).join('\n')),
     };
+  }
+
+  // Gives different sections with the same name their own names ("Verse", "Verse 2"), so each can
+  // be picked and keeps its own results. A section written out again stays the same section.
+  function nameSections(sections) {
+    const named = []; // the different sections so far: { section, name (as written), content }
+    sections.forEach(section => {
+      const name = section.name;
+      const content = JSON.stringify(section.riff || section.bars);
+      const sameName = named.filter(other => other.name.toLowerCase() === name.toLowerCase() && Boolean(other.section.riff) === Boolean(section.riff));
+      const same = sameName.find(other => other.content === content);
+      if (same) {
+        ({ name: section.name, bars: section.bars, riff: section.riff } = same.section);
+        return;
+      }
+      if (sameName.length) section.name = `${name} ${sameName.length + 1}`;
+      named.push({ section, name, content });
+    });
   }
 
   // The same text without trailing spaces and empty lines around it, to compare versions.
@@ -296,14 +315,12 @@
     return parts;
   }
 
-  // The riffs of a song, each once: [{ name, index (in song.sections), riff }]. A second riff
-  // with the same section name is called "Riff 2", so their results stay apart.
+  // The riffs of a song, each once: [{ name, index (in song.sections), riff }].
   function songRiffs(song) {
     const riffs = [];
     song.sections.forEach(({ name, riff }, index) => {
       if (!riff || riffs.some(other => other.riff === riff)) return;
-      const named = riffs.filter(other => song.sections[other.index].name.toLowerCase() === name.toLowerCase()).length;
-      riffs.push({ name: named ? `${name} ${named + 1}` : name, index, riff });
+      riffs.push({ name, index, riff });
     });
     return riffs;
   }
