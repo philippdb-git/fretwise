@@ -198,12 +198,12 @@
     <div id="songsPanel" hidden>
       <div id="gList" class="card setup">
         <div id="gEmpty">
-          <p>No songs yet. Import a songs file, type one in, or start with two short examples.</p>
+          <p>No songs or riffs yet. Import a file, type one in, or start with three short examples.</p>
           <button class="btn ghost wide" id="gExamples" type="button">Add the examples</button>
         </div>
         <div class="song-list" id="gSongs"></div>
-        <button class="btn primary wide" id="gImportOpen" type="button">Import songs</button>
-        <button class="btn ghost wide" id="gAdd" type="button">Type or paste a song</button>
+        <button class="btn primary wide" id="gImportOpen" type="button">Import songs or riffs</button>
+        <button class="btn ghost wide" id="gAdd" type="button">Type or paste a song or tab</button>
         <input type="file" id="gFile" accept=".txt,.json,text/plain,application/json" hidden>
       </div>
 
@@ -216,6 +216,7 @@
         <p class="fine" id="gFacts"></p>
         <p class="song-capo" id="gCapo" hidden></p>
         <div class="song-sheet" id="gSheet"></div>
+        <div class="setup" id="gPlayBox">
         <div id="gPartsBox">
           <span class="lbl">Play</span>
           <div class="chips" id="gParts"></div>
@@ -235,6 +236,7 @@
         <button class="btn primary wide" id="gStart" type="button">Play along</button>
         <p class="fine">Strum once down on every click. The app checks your timing and every chord.</p>
         <p class="fine" id="gLastLine"></p>
+        </div>
         <button class="link-btn song-delete" id="gDelete" type="button">Delete this song</button>
         <div id="gDeleteConfirm" class="confirm" hidden>
           <span>Delete this song and its results?</span>
@@ -258,6 +260,11 @@
             <p><code>| G . . D |</code> A dot holds the chord for one more beat.</p>
             <p><code>| NC |</code> A bar without a chord. <code>| % |</code> repeats the bar before.</p>
             <p><code>[Verse] x2</code> A section, played twice. <code>[Verse]</code> again later without bars repeats it.</p>
+            <p>A riff is tab in its own section. Normal tab works too, one note at a time:</p>
+            <pre class="tab-row">[Riff]
+A|-----0-2-|
+E|-0-3-----|</pre>
+            <p>Every song or riff starts with a <code>title:</code> line.</p>
             <p><code>time: 3/4</code>, <code>capo: 2</code>, <code>artist:</code> and <code>pattern: D-DU-UDU</code> are optional.</p>
             <p>Special grips: <code>G-big</code>, <code>G-weak</code>, <code>G5-rock</code>, <code>F-barre</code> (<code>F</code> is the mini F).</p>
           </div>
@@ -286,6 +293,33 @@
           <span class="tm-label early">early</span><span class="tm-label late">late</span>
         </div>
         <p class="fine" id="gRunPattern" hidden></p>
+      </div>
+
+      <div id="gRiff" class="card run" hidden>
+        <div class="run-head"><span id="rPlace"></span><button class="btn ghost small" id="rFinish" type="button">Finish</button></div>
+        <p class="song-capo" id="rCapo" hidden></p>
+        <div class="riff-next">
+          <div class="eyebrow">Play</div>
+          <div class="chord-name huge" id="rNote">–</div>
+          <div class="riff-where" id="rWhere"></div>
+        </div>
+        <div class="riff-heard" id="rHeard" role="status">&nbsp;</div>
+        <div class="tab" id="rTab"></div>
+        <button class="btn ghost" id="rSkip" type="button">Skip this note</button>
+        <p class="fine">Take your time: the app waits until you play the right note. The riff starts again by itself.</p>
+      </div>
+
+      <div id="gRiffDone" class="card done" hidden>
+        <div class="eyebrow" id="rDoneTitle"></div>
+        <div class="big-stat"><span id="rRounds">0</span><small id="rRoundsUnit">rounds</small></div>
+        <p class="fine" id="rDoneLine"></p>
+        <div class="coach">
+          <p class="timing-line" id="rBest"></p>
+          <ul class="coach-list" id="rTip"></ul>
+        </div>
+        <button class="btn primary wide" id="rAgain" type="button">Again</button>
+        <button class="btn ghost wide" id="rToList" type="button">All songs</button>
+        <button class="btn ghost wide" id="rSave" type="button" hidden>Save recording</button>
       </div>
 
       <div id="gDone" class="card done" hidden>
@@ -468,6 +502,7 @@
 <div id="toast" class="toast" role="status" hidden></div>
 
 <script src="music.js"></script>
+<script src="riffs.js"></script>
 <script src="songs.js"></script>
 <script src="app.js"></script>
 </body>

@@ -4,7 +4,9 @@
 (function (root) {
   'use strict';
 
-  const Music = typeof module !== 'undefined' && module.exports ? require('./music.js') : root.Music;
+  const inNode = typeof module !== 'undefined' && module.exports;
+  const Music = inNode ? require('./music.js') : root.Music;
+  const Riffs = inNode ? require('./riffs.js') : root.Riffs;
 
   const DEFAULT_BPM = 80;
   const MIN_BPM = 30;
@@ -66,7 +68,8 @@
 
   // Lines ([{ text, number }]) of one song -> the song:
   // { id, title, artist, bpm, time, beats (per bar), capo, pattern, text,
-  //   sections: [{ name, repeat, bars: [[{ key, beats }]] }], errors: [{ line, message }] }
+  //   sections: [{ name, repeat, bars: [[{ key, beats }]], riff }], errors: [{ line, message }] }
+  // A section holds either bars of chords, or a riff as tab (riff: see Riffs.parseTab, else null).
   function parseSong(lines) {
     const settings = {};
     const errors = [];
@@ -118,14 +121,19 @@
       if (header) {
         const repeat = header[2] ? wholeNumber(header[2], 1, MAX_REPEAT) : 1;
         if (repeat == null) fail(line, `A section can repeat 1 to ${MAX_REPEAT} times.`);
-        sections.push({ name: header[1].trim(), repeat: repeat || 1, bars: [], line });
+        sections.push({ name: header[1].trim(), repeat: repeat || 1, bars: [], tab: [], line });
+        return;
+      }
+      if (Riffs.isTabLine(line.text)) {
+        if (!sections.length) sections.push({ name: 'Riff', repeat: 1, bars: [], tab: [], line });
+        sections[sections.length - 1].tab.push(line);
         return;
       }
       if (!text.startsWith('|')) {
         fail(line, `Can't read "${text}". Bars start with "|" and sections look like "[Verse]".`);
         return;
       }
-      if (!sections.length) sections.push({ name: 'Song', repeat: 1, bars: [], line });
+      if (!sections.length) sections.push({ name: 'Song', repeat: 1, bars: [], tab: [], line });
       const section = sections[sections.length - 1];
       const parts = text.split('|').slice(1).map(part => part.trim());
       if (parts[parts.length - 1] === '') parts.pop();
@@ -154,20 +162,32 @@
       for (let i = 0; i < (repeat || 1); i++) section.bars.push(...bars);
     });
 
+    sections.forEach(section => {
+      section.riff = null;
+      if (!section.tab.length) return;
+      if (section.bars.length) {
+        fail(section.tab[0], `"${section.name}" has chords and tab. Put the tab into its own section, like "[Riff]".`);
+        return;
+      }
+      section.riff = Riffs.parseTab(section.tab, beats);
+      errors.push(...section.riff.errors);
+    });
+
     // A section without bars plays the earlier section of the same name again.
     const failedLines = new Set(errors.map(error => error.line));
     sections.forEach((section, i) => {
-      if (section.bars.length) return;
-      const earlier = sections.slice(0, i).find(other => other.name.toLowerCase() === section.name.toLowerCase() && other.bars.length);
+      if (section.bars.length || section.riff) return;
+      const earlier = sections.slice(0, i).find(other => other.name.toLowerCase() === section.name.toLowerCase() && (other.bars.length || other.riff));
       if (earlier) {
         section.name = earlier.name;
         section.bars = earlier.bars;
+        section.riff = earlier.riff;
       } else if (![...failedLines].some(number => number >= section.line.number)) {
         fail(section.line, `The section "${section.name}" has no bars.`);
       }
     });
-    if (!sections.length && !errors.length) errors.push({ line: lines[0].number, message: 'The song has no bars yet, like "| G | D | Em | C |".' });
-    if (sections.length && !errors.length && !sections.some(s => s.bars.some(bar => bar.some(chord => chord.key)))) {
+    if (!sections.length && !errors.length) errors.push({ line: lines[0].number, message: 'The song has no bars yet, like "| G | D | Em | C |", and no tab.' });
+    if (sections.length && !errors.length && !sections.some(s => s.riff || s.bars.some(bar => bar.some(chord => chord.key)))) {
       errors.push({ line: sections[0].line.number, message: 'The song has no chords.' });
     }
 
@@ -177,7 +197,7 @@
       title: title || 'Untitled',
       artist: valueOf('artist'),
       bpm, time, beats, capo, pattern,
-      sections: sections.map(({ name, repeat, bars }) => ({ name, repeat, bars })),
+      sections: sections.map(({ name, repeat, bars, riff }) => ({ name, repeat, bars, riff })),
       errors: errors.sort((a, b) => a.line - b.line),
       text: cleanText(lines.map(line => line.text).join('\n')),
     };
@@ -251,13 +271,23 @@
   function songParts(song) {
     const parts = [];
     song.sections.forEach((section, index) => {
+      if (!section.bars.length) return; // a riff
       if (parts.some(part => song.sections[part.index].bars === section.bars)) return;
       parts.push({ name: section.name, index, bars: section.bars.length });
     });
     return parts;
   }
 
-  // The chords to play, in order. part: section index, or null for the whole song (with its
+  // The riffs of a song, each once: [{ name, index (in song.sections), riff }]
+  function songRiffs(song) {
+    const riffs = [];
+    song.sections.forEach(({ name, riff }, index) => {
+      if (riff && !riffs.some(other => other.riff === riff)) riffs.push({ name, index, riff });
+    });
+    return riffs;
+  }
+
+  // The chords to play, in order (riffs are left out). part: section index, or null for the whole song (with its
   // repeats); times: how often to play it.
   // [{ key (null = no chord), beats, start (beat), section (name), bar, bars (in the section) }]
   function songSlots(song, { part = null, times = 1 } = {}) {
@@ -458,10 +488,19 @@ pattern: D-D-D-
 [Part B]
 | C | G | Am | E |
 | C | G | E | Am |
+
+title: Example: riff warm-up
+id: example-riff
+bpm: 70
+
+[Riff]
+    1 & 2 & 3 & 4 & 1 & 2 & 3 & 4 &
+A | . . . . 0 . 2 . 3 . 2 . 0 . . . |
+E | 0 . 3 . . . . . . . . . . . 3 . |
 `;
 
   const api = {
-    parseSongs, parseBar, slug, withId, planImport, songParts, songSlots, totalBeats, slotAt, nextChange,
+    parseSongs, parseBar, slug, withId, planImport, songParts, songRiffs, songSlots, totalBeats, slotAt, nextChange,
     expectedStrums, withCapo, clockText, songSummary, makeBackup, readBackup, EXAMPLES, MIN_BPM, MAX_BPM,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

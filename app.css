@@ -974,3 +974,20 @@ button.slot { min-height: 72px; }
 .song-chords { align-items: flex-start; }
 .song-chords .now .chord-name { font-size: 3rem; line-height: 1.1; }
 .btn:disabled { opacity: .45; }
+
+/* ---------------------------------------------------------------- riffs */
+.tab { display: flex; flex-direction: column; gap: 10px; }
+.tab-row {
+  position: relative; margin: 0; padding: 8px; overflow-x: auto;
+  border-radius: 12px; background: var(--bg); border: 1px solid var(--line);
+  font: 650 13px/1.75 ui-monospace, "Roboto Mono", Menlo, Consolas, monospace;
+}
+.tab-count { color: var(--muted); font-weight: 400; }
+.tab-note { font-weight: 800; border-radius: 5px; }
+.tab-note.played { color: #fff; background: var(--good); }
+.tab-note.cur { color: #fff; background: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.riff-next { text-align: center; }
+.riff-where { font-size: 1.25rem; font-weight: 700; }
+.riff-heard { display: grid; place-items: center; text-align: center; font-size: 1.15rem; font-weight: 700; min-height: 3.2rem; border-radius: 12px; padding: 8px; }
+.riff-heard.good { color: var(--good); font-size: 1.5rem; }
+.riff-heard.bad { color: var(--bad); }

@@ -32,8 +32,9 @@ files.forEach(file => {
     if (Object.prototype.hasOwnProperty.call(fileOfId, id) && fileOfId[id] !== file) report(file, 1, `${fileOfId[id]} has the same id "${id}".`);
     fileOfId[id] = file;
     texts.push(Songs.withId(song.text, id));
+    const parts = [...Songs.songParts(song), ...Songs.songRiffs(song)].map(p => p.name);
     const seconds = Songs.totalBeats(Songs.songSlots(song)) * 60 / song.bpm;
-    console.log(`${song.errors.length ? 'MISTAKES' : 'ok      '} ${song.title}${song.artist ? ` (${song.artist})` : ''}: ${Songs.songParts(song).map(p => p.name).join(', ')}, ${song.bpm} BPM, ${Songs.clockText(seconds)}`);
+    console.log(`${song.errors.length ? 'MISTAKES' : 'ok      '} ${song.title}${song.artist ? ` (${song.artist})` : ''}: ${parts.join(', ')}, ${song.bpm} BPM${seconds ? `, ${Songs.clockText(seconds)}` : ''}`);
   });
 });
 

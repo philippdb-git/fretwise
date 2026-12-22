@@ -10,6 +10,7 @@ the phone's browser storage. There's no account and nothing is sent anywhere.
 |---|---|
 | `index.html`, `app.css`, `app.js` | The app |
 | `music.js` | Chord shapes, pitch detection (YIN), chord matching (chroma) and strum onsets |
+| `riffs.js` | Riffs: reading tab, waiting for each note, summary |
 | `songs.js` | Songs: text format, import, playing order, summary, backup |
 | `tools/songs.js` | Checks the songs in `songs/` (not in git) and bundles them for the phone: `node tools/songs.js` |
 | `sw.js`, `manifest.webmanifest`, `icon*` | Offline cache and "Add to Home screen" support |
@@ -82,7 +83,21 @@ pattern: D-DU-UDU      (optional, only shown: D down, U up, - no strum, one per 
 | NC | % | G | x2      no chord; same bar again; the whole line twice
 [Verse]                no bars: the earlier section again
 ```
-(The remarks in brackets are only explanations; comments in a song file go on their own line, starting with `#`.)
+
+Riffs are tab in their own section, one note at a time. Normal tab works (`A|-0-2-3h5-|`); with a
+count line above it, the rhythm is known too (not used yet: the app waits for each note):
+
+```
+title: My riff
+
+[Riff]
+    1 & 2 & 3 & 4 &
+A | . . . . 2 . . . |
+E | 0 . 3 . . . 0 . |
+```
+`1 e & a` works for sixteenth notes. A string that comes up again starts the next row.
+
+(The remarks behind the bars in the first example are only explanations; comments in a song file go on their own line, starting with `#`.)
 Chords are the keys in `music.js`, for example `G`, `G-big`, `G5-rock`, `F` (mini F), `F-barre`, `G/B`.
 
 ## Updating

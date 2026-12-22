@@ -190,7 +190,7 @@ check('other files are not a backup', ['title: A', '{"a":1}', 'null', '[]', wrap
 
 // ---------------------------------------------------------------- examples and the tool
 console.log('\nExamples and tools/songs.js');
-check('the examples have no mistakes', Songs.parseSongs(Songs.EXAMPLES).map(s => s.errors), [[], []]);
+check('the examples have no mistakes', Songs.parseSongs(Songs.EXAMPLES).map(s => s.errors), [[], [], []]);
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fretwise-songs-'));
 const tool = () => spawnSync(process.execPath, [path.join(__dirname, '..', 'tools', 'songs.js'), dir], { encoding: 'utf8' });
 const bundle = path.join(dir, 'fretwise-songs.txt');
