@@ -23,7 +23,24 @@
   const NBSP = '\u00a0';
   // Shown in session recordings, so a replay knows which version judged them (keep in step
   // with VERSION in sw.js).
-  const APP_VERSION = 'v39';
+  const APP_VERSION = 'v40';
+
+  // The page and the scripts must be of the same version: an old index.html from the browser's
+  // cache lacks elements this script needs. Then fetch the new page and load again, once.
+  const pageVersion = document.documentElement.dataset.version;
+  if (pageVersion !== APP_VERSION) {
+    const RETRY_KEY = 'fretwise.reloadedFor';
+    let retried = true;
+    try {
+      retried = sessionStorage.getItem(RETRY_KEY) === APP_VERSION;
+      sessionStorage.setItem(RETRY_KEY, APP_VERSION);
+    } catch (e) { /* no storage: don't risk reloading forever */ }
+    if (!retried) {
+      window.fretwiseStarted = true; // no error message while it reloads
+      fetch(location.pathname, { cache: 'reload' }).finally(() => location.reload());
+      return;
+    }
+  }
 
   // ===================================================================== storage
   // Everything is kept in one localStorage entry. The shape (field names) must stay
@@ -1277,20 +1294,22 @@
 
   // ===================================================================== drills: shared
 
-  // Segment control: Metronome | One-minute changes | Songs.
+  // Segment control: Metronome | One-minute changes | Songs | Riffs (both SongBook).
   function setSeg(which) {
     byId('segMetro').setAttribute('aria-selected', String(which === 'metro'));
     byId('segMinute').setAttribute('aria-selected', String(which === 'minute'));
     byId('segSongs').setAttribute('aria-selected', String(which === 'songs'));
+    byId('segRiffs').setAttribute('aria-selected', String(which === 'riffs'));
     byId('metroPanel').hidden = which !== 'metro';
     byId('minutePanel').hidden = which !== 'minute';
-    byId('songsPanel').hidden = which !== 'songs';
+    byId('songsPanel').hidden = which !== 'songs' && which !== 'riffs';
     if (which !== 'metro') Metro.stop(false);
     if (which !== 'minute') Minute.stop(false);
-    if (which === 'songs') SongBook.render();
+    if (which === 'songs' || which === 'riffs') SongBook.show(which);
     else SongBook.stop();
   }
   byId('segSongs').addEventListener('click', () => setSeg('songs'));
+  byId('segRiffs').addEventListener('click', () => setSeg('riffs'));
   byId('segMetro').addEventListener('click', () => setSeg('metro'));
   byId('segMinute').addEventListener('click', () => setSeg('minute'));
 
@@ -2319,6 +2338,9 @@
     const TIMES_CHOICES = [1, 2, 4, 8];
     const BAR_ROWS_SHOWN = 3;      // rows of bars on screen while playing along
     const ROWS_SHOWN = 2;          // rows of tab on screen while practising a riff
+    // Songs (chords to play along to) and riffs (tab to learn) have a section each, with the
+    // same screens. A song with both is in both lists, each showing its own part.
+    let shelf = 'songs';           // 'songs' or 'riffs'
     let run = null;                // the play-along in progress, or null
     let riffRun = null;            // the riff practice in progress, or null
     let openId = null;             // the song on screen
@@ -2355,6 +2377,8 @@
       return el;
     };
     const readSong = id => (Songs.scale(id) ? Songs.scaleSong(id) : Songs.parseSongs(state.songs[id].text)[0]);
+    const isOn = (which, song) => (which === 'riffs' ? Songs.songRiffs(song).length : Songs.songParts(song).length) > 0;
+    const word = () => (shelf === 'riffs' ? 'riff' : 'song');
     const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
     const percent = (n, of) => Math.round(100 * n / Math.max(1, of));
     const slotLabel = key => (key ? chordLabel(key) : '–');
@@ -2368,7 +2392,7 @@
     function renderList() {
       const list = byId('gSongs');
       list.innerHTML = '';
-      const songs = Object.keys(state.songs).map(readSong)
+      const songs = Object.keys(state.songs).map(readSong).filter(song => isOn(shelf, song))
         .sort((a, b) => a.title.localeCompare(b.title));
       const addRow = (box, song, facts) => {
         const button = element('button', 'song-row');
@@ -2380,6 +2404,7 @@
         box.appendChild(button);
       };
       songs.forEach(song => addRow(list, song, [song.artist, `${song.bpm} BPM`]));
+      byId('gScalesBox').hidden = shelf !== 'riffs';
       byId('gScales').innerHTML = '';
       Songs.SCALES.forEach(({ id }) => addRow(byId('gScales'), readSong(id), []));
       byId('gEmpty').hidden = songs.length > 0;
@@ -2388,7 +2413,7 @@
     function lastText(id) {
       const last = (state.songRuns[id] || []).slice(-1)[0];
       const lastRiff = (state.riffRuns[id] || []).slice(-1)[0];
-      if (lastRiff && !(last && last.at > lastRiff.at)) return `last: ${count(lastRiff.rounds, 'round')} played`;
+      if (shelf === 'riffs') return lastRiff ? `last: ${count(lastRiff.rounds, 'round')} played` : 'not played yet';
       return last ? `last: ${percent(last.clean, last.total)}% clean` : 'not played yet';
     }
 
@@ -2398,8 +2423,27 @@
       panel('list');
     }
 
+    // Section picked: its list, unless it was open already (then the screen stays as it is).
+    // Something being typed or imported stays open too.
+    function show(which) {
+      if (which !== shelf) {
+        stop();
+        shelf = which;
+        const riffs = shelf === 'riffs';
+        byId('gEmptyText').textContent = riffs
+          ? 'No riffs of your own yet. Import a file, paste a tab, or start with a short example.'
+          : 'No songs yet. Import a file, type one in, or start with two short examples.';
+        byId('gExamples').textContent = riffs ? 'Add the example' : 'Add the examples';
+        byId('gAdd').textContent = riffs ? 'Type or paste a tab' : 'Type or paste a song';
+        byId('gImportOpen').textContent = riffs ? 'Import riffs' : 'Import songs';
+        byId('gBack').textContent = riffs ? '‹ Riffs' : '‹ Songs';
+        if (byId('gEdit').hidden && byId('gImport').hidden) showList();
+      }
+      render();
+    }
+
     byId('gExamples').addEventListener('click', () => {
-      Songs.parseSongs(Songs.EXAMPLES).forEach(song => store(song.id, song.text));
+      Songs.parseSongs(Songs.EXAMPLES).filter(song => isOn(shelf, song)).forEach(song => store(song.id, song.text));
       save();
       showList();
     });
@@ -2407,7 +2451,12 @@
     // ---- one song: its chords, what to play, tempo
     function openSong(id) {
       if (id !== openId) part = null;
+      const song = readSong(id);
+      if (!isOn(shelf, song)) setSeg(shelf === 'riffs' ? 'songs' : 'riffs'); // saved under the other section
       openId = id;
+      const both = isOn('songs', song) && isOn('riffs', song);
+      byId('gDelete').textContent = both ? 'Delete this song and its riff' : `Delete this ${word()}`;
+      byId('gDeleteText').textContent = `${byId('gDelete').textContent}, with all results?`;
       byId('gDeleteConfirm').hidden = true;
       renderSong();
       panel('song');
@@ -2453,7 +2502,7 @@
       const scale = Songs.scale(song.id);
       byId('gEditOpen').hidden = byId('gDelete').hidden = !!scale;
       const facts = [`${song.time} time`, `song tempo ${song.bpm} BPM`];
-      if (song.pattern) facts.push(`strumming pattern ${Strum.patternLabel(song.pattern)}`);
+      if (song.pattern && shelf === 'songs') facts.push(`strumming pattern ${Strum.patternLabel(song.pattern)}`);
       byId('gFacts').textContent = scale ? scale.tip : facts.join(' · ');
       byId('gCapo').hidden = !song.capo;
       byId('gCapo').textContent = `Capo on fret ${song.capo}. The chord shapes are counted from the capo.`;
@@ -2461,7 +2510,7 @@
       const sheet = byId('gSheet');
       sheet.innerHTML = '';
       const shown = new Set();
-      song.sections.forEach(section => {
+      song.sections.filter(section => Boolean(section.riff) === (shelf === 'riffs')).forEach(section => {
         const row = element('div', 'song-section');
         row.appendChild(element('span', 'song-section-name', section.name + (section.repeat > 1 ? ` ×${section.repeat}` : '')));
         if (shown.has(section.riff || section.bars)) {
@@ -2485,7 +2534,7 @@
       });
 
       const parts = Songs.songParts(song);
-      byId('gPlayBox').hidden = !parts.length; // only riffs: no chords to play along to
+      byId('gPlayBox').hidden = shelf === 'riffs';
       if (!chosenPart(song)) part = null;
       byId('gPartsBox').hidden = parts.length < 2;
       const WHOLE = '';
@@ -2531,7 +2580,7 @@
     // ---- text editor (add or change a song)
     function openEditor(id) {
       editId = id;
-      byId('gEditTitle').textContent = id ? 'Edit song' : 'Add a song';
+      byId('gEditTitle').textContent = `${id ? 'Edit' : 'Add a'} ${word()}`;
       byId('gText').value = id ? state.songs[id].text : '';
       checkText();
       panel('edit');
@@ -2603,9 +2652,9 @@
       group('Changed: replaces your version', plan.changed, 'good');
       group('Already up to date', plan.same, '');
       group('Skipped: has mistakes', plan.broken, 'bad', song => `${song.title}, line ${song.errors[0].line}: ${song.errors[0].message}`);
-      if (!box.children.length) box.appendChild(element('p', '', 'No songs found in this file.'));
+      if (!box.children.length) box.appendChild(element('p', '', 'No songs or riffs found in this file.'));
       byId('gImportYes').hidden = !importSongs.length;
-      byId('gImportYes').textContent = `Import ${count(importSongs.length, 'song')}`;
+      byId('gImportYes').textContent = `Import ${importSongs.length === 1 ? 'it' : `all ${importSongs.length}`}`;
       byId('gImportNo').textContent = importSongs.length ? 'Cancel' : 'Back';
       panel('import');
       window.scrollTo(0, 0);
@@ -2614,8 +2663,11 @@
     byId('gImportYes').addEventListener('click', () => {
       importSongs.forEach(song => store(song.id, song.text));
       save();
-      toast(`${count(importSongs.length, 'song')} imported.`);
+      const songs = importSongs.filter(song => isOn('songs', song)).length;
+      const riffs = importSongs.filter(song => isOn('riffs', song)).length;
+      toast(`Imported: ${[songs && count(songs, 'song'), riffs && count(riffs, 'riff')].filter(Boolean).join(' and ')}.`);
       showList();
+      if (!(shelf === 'riffs' ? riffs : songs)) setSeg(shelf === 'riffs' ? 'songs' : 'riffs'); // show what came in
     });
 
     // ---- play-along
@@ -3152,7 +3204,7 @@
       if (!byId('gList').hidden) renderList();
       else if (!byId('gSong').hidden) renderSong();
     }
-    return { stop, render, showImport, testRun: () => run, testRiff: () => riffRun }; // showImport, testRun: for the test harness
+    return { stop, render, show, showImport, testRun: () => run, testRiff: () => riffRun }; // showImport, testRun: for the test harness
   })();
 
   tabHandlers.drills = () => {
@@ -4096,4 +4148,6 @@
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
+
+  window.fretwiseStarted = true; // see bootError in index.html
 })();

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-version="v40">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="app.css?v=40">
 </head>
 <body>
 <header class="topbar">
@@ -73,10 +73,11 @@
 
   <!-- DRILLS -->
   <section id="view-drills" class="view" data-view="drills" hidden>
-    <div class="seg three" role="tablist">
+    <div class="seg four" role="tablist">
       <button type="button" role="tab" id="segMetro" aria-selected="true">Metronome</button>
       <button type="button" role="tab" id="segMinute" aria-selected="false">One-minute changes</button>
       <button type="button" role="tab" id="segSongs" aria-selected="false">Songs</button>
+      <button type="button" role="tab" id="segRiffs" aria-selected="false">Riffs</button>
     </div>
 
     <!-- Metronome drill -->
@@ -194,17 +195,17 @@
       </div>
     </div>
 
-    <!-- Songs -->
+    <!-- Songs and riffs (the same screens, see SongBook) -->
     <div id="songsPanel" hidden>
       <div id="gList" class="card setup">
-        <div id="gEmpty">
-          <p>No songs or riffs yet. Import a file, type one in, or start with three short examples.</p>
+        <div id="gEmpty" hidden>
+          <p id="gEmptyText">No songs yet. Import a file, type one in, or start with two short examples.</p>
           <button class="btn ghost wide" id="gExamples" type="button">Add the examples</button>
         </div>
         <div class="song-list" id="gSongs"></div>
-        <button class="btn primary wide" id="gImportOpen" type="button">Import songs or riffs</button>
-        <button class="btn ghost wide" id="gAdd" type="button">Type or paste a song or tab</button>
-        <div>
+        <button class="btn primary wide" id="gImportOpen" type="button">Import songs</button>
+        <button class="btn ghost wide" id="gAdd" type="button">Type or paste a song</button>
+        <div id="gScalesBox" hidden>
           <h2 class="scales-head">Scales</h2>
           <div class="song-list" id="gScales"></div>
         </div>
@@ -243,7 +244,7 @@
         </div>
         <button class="link-btn song-delete" id="gDelete" type="button">Delete this song</button>
         <div id="gDeleteConfirm" class="confirm" hidden>
-          <span>Delete this song and its results?</span>
+          <span id="gDeleteText"></span>
           <button class="btn danger small" id="gDeleteYes" type="button">Delete</button>
           <button class="btn ghost small" id="gDeleteNo" type="button">Keep</button>
         </div>
@@ -257,7 +258,7 @@
         <button class="btn primary wide" id="gSaveText" type="button">Save</button>
         <button class="btn ghost wide" id="gCancelText" type="button">Cancel</button>
         <details class="chord-group">
-          <summary>How to write a song</summary>
+          <summary>How to write a song or riff</summary>
           <div class="song-help">
             <p><code>| G | D |</code> One chord per bar.</p>
             <p><code>| Am D |</code> Two chords share the bar.</p>
@@ -321,7 +322,7 @@ E|-0-3-----|</pre>
           <ul class="coach-list" id="rTip"></ul>
         </div>
         <button class="btn primary wide" id="rAgain" type="button">Again</button>
-        <button class="btn ghost wide" id="rToList" type="button">All songs</button>
+        <button class="btn ghost wide" id="rToList" type="button">All riffs</button>
       </div>
 
       <div id="gDone" class="card done" hidden>
@@ -470,7 +471,7 @@ E|-0-3-----|</pre>
       <label class="slider"><span>Mic sensitivity (manual)</span><input type="range" id="sSens" min="1" max="10" value="5" disabled></label>
       <p class="fine">Raise it if strums aren't picked up. Lower it if the app reacts to talking or background noise.</p>
       <label class="toggle"><input type="checkbox" id="sDetail"> Show detection details</label>
-      <p class="fine">Shows what the app hears under the chord in Chord practice. Useful when a chord isn't recognized. It also records what the mic hears, so a session where chords weren't recognized can be saved and checked: "Save recording" in Chord practice and Songs (the last 5 minutes you played) and on the results screens of the drills and Strumming.</p>
+      <p class="fine">Shows what the app hears under the chord in Chord practice. Useful when a chord isn't recognized. It also records what the mic hears, so a session where chords weren't recognized can be saved and checked: "Save recording" in Chord practice, Songs and Riffs (the last 5 minutes you played) and on the results screens of the drills and Strumming.</p>
       <h3>Backup</h3>
       <p class="fine">Everything is stored only on this phone. A backup file holds your progress, settings and songs.</p>
       <div class="row start">
@@ -503,9 +504,15 @@ E|-0-3-----|</pre>
 
 <div id="toast" class="toast" role="status" hidden></div>
 
-<script src="music.js"></script>
-<script src="riffs.js"></script>
-<script src="songs.js"></script>
-<script src="app.js"></script>
+<script src="music.js?v=40"></script>
+<script src="riffs.js?v=40"></script>
+<script src="songs.js?v=40"></script>
+<script src="app.js?v=40"></script>
+  <!-- Shown only when app.js didn't run to its end. -->
+  <div id="bootError" class="boot-error" hidden>
+    <p><b>The app didn't load completely.</b> Your songs and progress are safe on this device.</p>
+    <button class="btn primary" type="button" onclick="location.reload()">Load again</button>
+  </div>
+  <script>if (!window.fretwiseStarted) document.getElementById('bootError').hidden = false;</script>
 </body>
 </html>

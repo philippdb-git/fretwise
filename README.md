@@ -65,7 +65,7 @@ With USB debugging on: `adb reverse tcp:8000 tcp:8000`, then open `http://localh
 Songs are chords per bar in a small text format. On the computer, keep one `.txt` per song in `songs/`
 (not in git: the repository is public and most songs are copyrighted), then run `node tools/songs.js`.
 It reports mistakes with file and line, and writes `songs/fretwise-songs.txt`. Get that file onto the
-phone and open it with Drills → Songs → Import songs. Importing again replaces songs with the same `id`
+phone and open it with Drills → Songs → Import songs (one file can hold songs and riffs; the app sorts them into its two sections). Importing again replaces songs with the same `id`
 and keeps their results. Songs can also be typed in or changed in the app.
 
 ```
@@ -85,7 +85,7 @@ pattern: D-DU-UDU      (optional, only shown: D down, U up, - no strum, one per 
 [Verse]                no bars: the earlier section again
 ```
 
-Scales (`SCALES` in `songs.js`) are always at the bottom of the list. They work like riffs.
+Scales (`SCALES` in `songs.js`) are always at the bottom of the Riffs list, and work like riffs.
 
 Riffs are tab in their own section, one note at a time. Normal tab works (`A|-0-2-3h5-|`); with a
 count line above it, the rhythm is known too (not used yet: the app waits for each note):
@@ -106,4 +106,5 @@ Only standard tuning: tab for drop D and other tunings is refused.
 Chords are the keys in `music.js`, for example `G`, `G-big`, `G5-rock`, `F` (mini F), `F-barre`, `G/B`.
 
 ## Updating
-After changing files, bump `VERSION` in `sw.js` (and `APP_VERSION` in `app.js`) so installed copies fetch the new version.
+For a release, bump the version in four places: `VERSION` in `sw.js`, `APP_VERSION` in `app.js`, and in `index.html`
+`data-version` and every `?v=`. `node test/version.test.js` checks that they agree: a page with scripts of another version breaks the app.
