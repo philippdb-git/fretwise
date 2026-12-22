@@ -1,7 +1,8 @@
 // Replays a chord session recording: node tools/chord_replay.js <fretwise-chords-*.wav> [...]
 //
 // With "Show detection details" on, Chord practice ("Save recording"), the one-minute changes
-// and perfect fast changes, and the metronome drill (results screens) save everything the mic
+// and perfect fast changes, and the metronome drill (results screens) and Songs ("Save
+// recording"; for riffs see riff_replay.js) save everything the mic
 // heard, with an extra "fwdb" chunk (JSON) holding which chord was expected when ('chord'
 // events) and the app's verdict for every strum.
 //
@@ -35,10 +36,10 @@ function replay(file) {
   const sens = process.env.FRETWISE_SENS ? (process.env.FRETWISE_SENS === 'auto' ? 'auto' : +process.env.FRETWISE_SENS) : info.sensitivity;
   const timeOf = sample => info.captureStartTime + sample / rate;
   const chordEvents = info.events.filter(e => e.type === 'chord').sort((a, b) => a.t - b.t);
-  const expectedAt = t => {
-    let key = chordEvents.length ? chordEvents[0].key : null;
-    for (const e of chordEvents) if (e.t <= t) key = e.key;
-    return key;
+  const expectedAt = t => { // the 'chord' event in force; its key is null between songs and in riffs
+    let asked = chordEvents[0] || { key: null };
+    for (const e of chordEvents) if (e.t <= t) asked = e;
+    return asked;
   };
 
   console.log(`\n=== ${path.basename(file)}`);
@@ -56,8 +57,8 @@ function replay(file) {
     for (let i = end - RMS_WINDOW; i < end; i++) sum += x[i] * x[i];
     const rms = Math.sqrt(sum / RMS_WINDOW);
     const audioTime = timeOf(end);
-    const key = expectedAt(audioTime);
-    const chord = withCapo(Music.CHORD_BY_KEY[key], info.capo || 0); // songs can have a capo
+    const { key, capo } = expectedAt(audioTime);
+    const chord = key ? withCapo(Music.CHORD_BY_KEY[key], capo || info.capo || 0) : null; // songs can have a capo
     const level = levels.update(rms, t, sens);
     const frame = { loud: level.loud, rms, dt: HOP_MS, sinceOnset: level.sinceOnset, onsetId: level.onsetId, gate: level.gate };
     if (level.loud && chord) {
@@ -78,6 +79,7 @@ function replay(file) {
     const result = judge.feed(frame, chord);
     if (result && current.onsetId === level.onsetId) {
       current.last = result;
+      if (!current.chord) current.chord = key; // began before a chord was asked for
       if (result.clean) current.clean = true;
     }
   }
@@ -114,7 +116,7 @@ function replay(file) {
 
   // Per stretch of one expected chord (a change in the drills, a shown chord in practice):
   // did any strum come out clean?
-  const periods = chordEvents.map((e, i) => ({ key: e.key, from: e.t, to: i + 1 < chordEvents.length ? chordEvents[i + 1].t : Infinity }));
+  const periods = chordEvents.map((e, i) => ({ key: e.key, from: e.t, to: i + 1 < chordEvents.length ? chordEvents[i + 1].t : Infinity })).filter(p => p.key);
   const cleanIn = (list, p) => list.some(x => x.chord === p.key && x.clean && x.t >= p.from && x.t < p.to);
   const replayClean = strums.map(x => ({ chord: x.chord, clean: x.clean, t: x.start }));
   const appCleanEvents = info.events.filter(e => e.type === 'clean').map(e => ({ chord: e.key, clean: true, t: e.t }));

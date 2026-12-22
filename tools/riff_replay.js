@@ -1,0 +1,52 @@
+// Replays the riffs in a songs recording: node tools/riff_replay.js <fretwise-songs-*.wav> [...]
+//
+// With "Show detection details" on, Songs saves the last 5 minutes played ("Save recording").
+// Every riff in it is run through the same note follower as the app, and both results are
+// printed: '✓E3' = right note, '✗G3' = heard a wrong note, '»' = skipped by the player.
+const path = require('path');
+const Riffs = require('../riffs.js');
+const { readWav } = require('./wav.js');
+
+const FEED_S = 0.02; // samples per call, about as in the app
+
+function replay(file) {
+  const { x, rate, chunks } = readWav(file);
+  if (!chunks.fwdb) throw new Error('not a Fretwise recording: ' + file);
+  const info = JSON.parse(chunks.fwdb.toString('utf8'));
+  const t0 = info.captureStartTime;
+  const end = t0 + x.length / rate;
+  const starts = info.events.filter(e => e.type === 'riff' || e.type === 'song');
+  console.log(`\n=== ${path.basename(file)} · ${(x.length / rate).toFixed(1)} s · app ${info.appVersion || '?'}`);
+  starts.forEach((riff, i) => {
+    if (riff.type !== 'riff') return;
+    const from = Math.max(t0, riff.t), to = i + 1 < starts.length ? starts[i + 1].t : end;
+    if (to <= from) return; // no longer in the recording
+    const app = info.events.filter(e => ['right', 'wrong', 'skip'].includes(e.type) && e.t >= from && e.t <= to);
+    // The recording may start in the middle of a riff: go on from the note the app was at.
+    const first = app.length ? app[0].index : riff.index;
+    const follower = Riffs.createNoteFollower(rate, [...riff.midis.slice(first), ...riff.midis.slice(0, first)]);
+    const skips = app.filter(e => e.type === 'skip').map(e => e.t);
+    const heard = [];
+    const hop = Math.round(rate * FEED_S);
+    for (let at = Math.round((from - t0) * rate); at < (to - t0) * rate; at += hop) {
+      while (skips.length && skips[0] <= t0 + at / rate) {
+        skips.shift();
+        follower.skip();
+        heard.push({ type: 'skip', t: t0 + at / rate });
+      }
+      follower.feed(x.subarray(at, at + hop)).forEach(e => heard.push({ ...e, t: t0 + (at + hop) / rate }));
+    }
+    const text = list => list.map(e => ({ right: '✓', wrong: '✗', skip: '»' }[e.type] + (e.midi == null ? '' : Riffs.midiName(e.midi)) + '@' + (e.t - t0).toFixed(1))).join(' ') || '(nothing)';
+    const tally = list => `${list.filter(e => e.type === 'right').length} right, ${list.filter(e => e.type === 'wrong').length} wrong`;
+    console.log(`\n${riff.song}: ${riff.name} (${riff.midis.map(Riffs.midiName).join(' ')}), ${(from - t0).toFixed(1)}–${(to - t0).toFixed(1)} s`);
+    console.log(`  app:    ${tally(app)}\n    ${text(app)}`);
+    console.log(`  replay: ${tally(heard)}\n    ${text(heard)}`);
+  });
+}
+
+const files = process.argv.slice(2);
+if (!files.length) {
+  console.log('usage: node tools/riff_replay.js <fretwise-songs-*.wav> [...]');
+  process.exit(1);
+}
+files.forEach(replay);

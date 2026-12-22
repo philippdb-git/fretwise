@@ -974,6 +974,7 @@ button.slot { min-height: 72px; }
 .song-chords .diagram.small svg { width: 88px; }
 #gRun { gap: 10px; }
 .song-length { font-weight: 700; font-size: 1.05rem; margin-bottom: 4px; }
+#gSave { margin-top: 12px; }
 .song-delete { align-self: flex-start; color: var(--bad); }
 #gText {
   width: 100%; box-sizing: border-box; padding: 12px; resize: vertical;

@@ -322,7 +322,6 @@ E|-0-3-----|</pre>
         </div>
         <button class="btn primary wide" id="rAgain" type="button">Again</button>
         <button class="btn ghost wide" id="rToList" type="button">All songs</button>
-        <button class="btn ghost wide" id="rSave" type="button" hidden>Save recording</button>
       </div>
 
       <div id="gDone" class="card done" hidden>
@@ -338,8 +337,8 @@ E|-0-3-----|</pre>
         <div class="chord-stats" id="gStats"></div>
         <button class="btn primary wide" id="gAgain" type="button">Again</button>
         <button class="btn ghost wide" id="gToList" type="button">All songs</button>
-        <button class="btn ghost wide" id="gSave" type="button" hidden>Save recording</button>
       </div>
+      <button class="btn ghost wide" id="gSave" type="button" hidden>Save recording (last 5 minutes)</button>
     </div>
   </section>
 
@@ -471,7 +470,7 @@ E|-0-3-----|</pre>
       <label class="slider"><span>Mic sensitivity (manual)</span><input type="range" id="sSens" min="1" max="10" value="5" disabled></label>
       <p class="fine">Raise it if strums aren't picked up. Lower it if the app reacts to talking or background noise.</p>
       <label class="toggle"><input type="checkbox" id="sDetail"> Show detection details</label>
-      <p class="fine">Shows what the app hears under the chord in Chord practice. Useful when a chord isn't recognized. It also records what the mic hears, so a session where chords weren't recognized can be saved and checked: "Save recording" in Chord practice (the last 5 minutes) and on the results screens of the drills and Strumming.</p>
+      <p class="fine">Shows what the app hears under the chord in Chord practice. Useful when a chord isn't recognized. It also records what the mic hears, so a session where chords weren't recognized can be saved and checked: "Save recording" in Chord practice and Songs (the last 5 minutes you played) and on the results screens of the drills and Strumming.</p>
       <h3>Backup</h3>
       <p class="fine">Everything is stored only on this phone. A backup file holds your progress, settings and songs.</p>
       <div class="row start">
