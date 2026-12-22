@@ -1,6 +1,7 @@
 // Metronome drill strum timing tests: node test/drill.test.js
 //
 // Music.createClickListener measures the phone's sound delay from the count-in clicks;
+// Music.createStrumTimer hears and judges the strums over the clicks (drill, songs, Strum tab);
 // Music.drillTiming sums up the strum timing around the chord changes.
 const Music = require('../music.js');
 const { SR, pluck } = require('./signal.js');
@@ -61,6 +62,58 @@ check('one click drowned out: still measured', Math.abs(countIn({ clicksHeard: [
 check('only one click heard: not trusted', countIn({ clicksHeard: [false, false, true, false] }).results, []);
 check('headphones (no clicks heard): nothing measured', countIn({ clicksHeard: [false, false, false, false] }).results, []);
 check('a strum during the count-in does not spoil it', Math.abs((countIn({ strumAt: 1.5 }).results[0] || 0) - 0.13) < 0.002, true);
+
+// ---------------------------------------------------------------- strum timer
+console.log('\nHearing and judging strums over the clicks');
+// A session at 60 BPM after a 4-click count-in, heard `delay` s late: strums at the given beats
+// (0 = first beat after the count-in), fed in 40 ms blocks. Returns the timer and what it reported.
+function session({ expects, beats, delay = 0.13, clicksHeard = true, soundDelay = 0.3, measure = true, slotLength = 1 }) {
+  const t0 = 0.4, start = t0 + 4;
+  const freqOf = b => (b === 0 ? 4000 : 3200);
+  const timer = Music.createStrumTimer({
+    sampleRate: SR, start, slotLength, expects: [...expects], soundDelay, beatDur: 1, onTime: 0.15,
+    countInClicks: measure ? [0, 1, 2, 3].map(b => ({ time: t0 + b, freq: freqOf(b) })) : [],
+  });
+  const out = new Float32Array(Math.round((start + expects.length * slotLength + 0.6) * SR));
+  for (let i = 0; i < out.length; i++) out[i] = (Math.sin(i * 12.9898) * 43758.5453 % 1) * 0.001;
+  if (clicksHeard) for (let b = 0; b < 4; b++) clickInto(out, Math.round((t0 + b + delay) * SR), freqOf(b), 0.05);
+  const strum = pluck(Music.chordNotesMidi(Music.CHORD_BY_KEY.G).map(Music.midiToFreq), Math.round(0.8 * SR), 3);
+  beats.forEach(beat => {
+    const at = Math.round((start + beat + delay) * SR);
+    for (let i = 0; i < strum.length && at + i < out.length; i++) out[at + i] += strum[i] * 0.3 * Math.exp(-i / SR * 6);
+  });
+  const reported = { delays: [], onsets: [], strums: [] };
+  const block = Math.round(0.04 * SR);
+  for (let pos = 0; pos < out.length; pos += block) {
+    const data = out.subarray(pos, pos + block);
+    const now = (pos + data.length) / SR;
+    const { delay: measured, onsets, strums } = timer.feed(data, now, now);
+    if (measured != null) reported.delays.push(measured);
+    reported.onsets.push(...onsets);
+    reported.strums.push(...strums);
+  }
+  return { timer, ...reported };
+}
+{
+  const { timer, delays, strums, onsets } = session({ expects: 'DDDD', beats: [0, 1.25, 1.75] });
+  check('the delay is reported once and used', [delays.length, timer.soundDelay === delays[0], Math.abs(delays[0] - 0.13) < 0.002], [1, true, true]);
+  check('every strum is reported as it is judged', strums.map(s => s.result), ['ontime', 'late', 'early']);
+  check('with its time', onsets.map(o => Math.abs(o.time - 0.13 - 4.4 - [0, 1.25, 1.75][onsets.indexOf(o)]) < 0.03), [true, true, true]);
+  timer.judge(Infinity);
+  check('at the end the last one was not heard', [timer.timing.slots.map(s => s.result), timer.timing.misses], [['ontime', 'late', 'early', 'miss'], 1]);
+}
+{
+  const { timer, delays, strums } = session({ expects: 'DD', beats: [0, 1], clicksHeard: false, soundDelay: 0.13 });
+  check('clicks not heard: the saved delay stays', [delays, timer.soundDelay, strums.map(s => s.result)], [[], 0.13, ['ontime', 'ontime']]);
+}
+{
+  const { strums } = session({ expects: 'D-D-', beats: [0, 0.5, 1], slotLength: 0.5 });
+  check('a strum on an empty slot is extra', strums.map(s => s.result), ['ontime', 'extra', 'ontime']);
+}
+{
+  const { delays, onsets, strums } = session({ expects: '', beats: [-2, -1], measure: false });
+  check('nothing to judge (timing check): strums are only heard', [delays, onsets.length >= 2, strums], [[], true, []]);
+}
 
 // ---------------------------------------------------------------- drill timing summary
 console.log('\nStrum timing summary (60 BPM, 4 beats per chord, 16 chords)');

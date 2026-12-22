@@ -1211,6 +1211,56 @@
     return { slots, judged: judged.filter(Boolean), extras, misses };
   }
 
+  // Hears and judges the strums of a session with clicks: the metronome drill, songs and the
+  // strumming tab all use this. Times are AudioContext seconds.
+  //   start:         time of slot 0; slotLength, expects, onTime: see judgeStrums
+  //   soundDelay:    the delay to use until it is measured from the count-in clicks
+  //   countInClicks: [{ time, freq }], beatDur apart (none = keep soundDelay)
+  // Returns
+  //   soundDelay, timing (latest judgeStrums outcome), clicks (see createClickListener)
+  //   feed(samples, endTime, now): new mic samples ending at endTime ->
+  //     { delay (once, when it was measured, else null), onsets: [{ ...onset, time }] heard,
+  //       strums: [{ result, offset }] newly judged }
+  //   judge(now): judges all strums so far; Infinity at the end: every strum not heard is missed
+  function createStrumTimer({ sampleRate, start, slotLength, expects, onTime, soundDelay, countInClicks = [], beatDur }) {
+    const detector = createOnsetDetector(sampleRate, { refractory: strumRefractory(slotLength) });
+    const listener = createClickListener(sampleRate, beatDur);
+    countInClicks.forEach(({ time, freq }) => listener.add(time, freq));
+    const heard = []; // times of all strums
+
+    const timer = {
+      soundDelay,
+      timing: null,
+      clicks: listener.clicks,
+      // From scratch every time, so the results stay right when the delay is measured after
+      // the first strums.
+      judge(now) {
+        timer.timing = judgeStrums({ onsets: heard, expects, start, eighth: slotLength, latency: timer.soundDelay, now, onTime });
+      },
+      feed(samples, endTime, now) {
+        const delay = listener.feed(samples, endTime);
+        if (delay != null) {
+          timer.soundDelay = delay;
+          timer.judge(now);
+        }
+        const strums = [];
+        const onsets = detector.process(samples).map(onset => {
+          // The detector has seen samplesFed samples, the last of which is at endTime.
+          const time = endTime - (detector.samplesFed - onset.sample) / sampleRate;
+          heard.push(time);
+          const judgedBefore = timer.timing.judged.length;
+          timer.judge(now);
+          const { judged } = timer.timing; // no longer than before when the onset was the click itself
+          if (judged.length > judgedBefore) strums.push(judged[judged.length - 1]);
+          return { ...onset, time };
+        });
+        return { delay, onsets, strums };
+      },
+    };
+    timer.judge(-Infinity);
+    return timer;
+  }
+
   // ======================================================================
   // 8. Strumming coach: findings and tips from one session
   // ======================================================================
@@ -2077,7 +2127,7 @@
     createClickListener, CHORD_GROUPS, soundName, mutedStringChecks, chordNote,
     MUTED_RING_DB, muteHint, stringsHint,
     gradeFirstStrum, createChangeGrader, pfcSummary, pfcStringTip,
-    MAX_SOUND_DELAY, STRUM_MISS_GRACE, strumRefractory, judgeStrums,
+    MAX_SOUND_DELAY, STRUM_MISS_GRACE, strumRefractory, judgeStrums, createStrumTimer,
     createOnsetDetector, findToneStart, SLOTS_PER_BAR, COUNT_LABELS, onTimeWindow, drillOnTimeWindow, classifyOffset, strumCoach,
     createLevelTracker, createStrumJudge, REAL_STRUM_OVER_GATE, SETTLE_MS, STRING_RING_DB, bandPeakDb, localFloorDb,
     NOTE_NAMES, STRINGS, CHORDS, CHORD_BY_KEY, LIBRARY,
