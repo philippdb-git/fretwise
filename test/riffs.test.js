@@ -155,6 +155,20 @@ const firstPart = ringOn.feed(long.subarray(0, half));
 ringOn.skip();
 check('after a skip, a note still ringing does not count', tell([...firstPart, ...ringOn.feed(long.subarray(half))]), '+45');
 
+// ---------------------------------------------------------------- scales in the app
+console.log('\nScales');
+Songs.SCALES.forEach(({ id }) => {
+  const song = Songs.scaleSong(id);
+  check(`${song.title}: no mistakes, keeps its id`, [song.errors, song.id], [[], id]);
+  check('...its id can never be a song\'s id', Songs.slug(id) !== id, true);
+});
+const pentatonic = Songs.scaleSong('scale:e-minor-pentatonic').sections[0].riff;
+const scaleMidis = pentatonic.notes.map(n => Riffs.noteMidi(n, 0));
+const up = [40, 43, 45, 47, 50, 52, 55, 57, 59, 62, 64, 67];
+check('E minor pentatonic up and down, in eighths', [scaleMidis, pentatonic.timed], [[...up, ...up.slice(0, -1).reverse()], true]);
+const twoRounds = follow(scaleMidis, play([...scaleMidis, ...scaleMidis]));
+check('two rounds are followed without a wrong note', [twoRounds.filter(e => e.type === 'right').length, twoRounds.filter(e => e.type === 'wrong').length], [46, 0]);
+
 // ---------------------------------------------------------------- real recordings
 console.log('\nReal recordings');
 const recording = (name, from, midis) => {

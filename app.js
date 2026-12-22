@@ -23,7 +23,7 @@
   const NBSP = '\u00a0';
   // Shown in session recordings, so a replay knows which version judged them (keep in step
   // with VERSION in sw.js).
-  const APP_VERSION = 'v37';
+  const APP_VERSION = 'v38';
 
   // ===================================================================== storage
   // Everything is kept in one localStorage entry. The shape (field names) must stay
@@ -2293,6 +2293,7 @@
     const RUNS_KEPT = 50;          // play-alongs remembered per song
     const STOP_MIN_CHORDS = 4;     // stopping after this many chords still shows a summary
     const TIMES_CHOICES = [1, 2, 4, 8];
+    const BAR_ROWS_SHOWN = 3;      // rows of bars on screen while playing along
     const ROWS_SHOWN = 2;          // rows of tab on screen while practising a riff
     let run = null;                // the play-along in progress, or null
     let riffRun = null;            // the riff practice in progress, or null
@@ -2313,7 +2314,7 @@
       if (text != null) el.textContent = text;
       return el;
     };
-    const readSong = id => Songs.parseSongs(state.songs[id].text)[0];
+    const readSong = id => (Songs.scale(id) ? Songs.scaleSong(id) : Songs.parseSongs(state.songs[id].text)[0]);
     const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
     const percent = (n, of) => Math.round(100 * n / Math.max(1, of));
     const slotLabel = key => (key ? chordLabel(key) : '–');
@@ -2329,22 +2330,25 @@
       list.innerHTML = '';
       const songs = Object.keys(state.songs).map(readSong)
         .sort((a, b) => a.title.localeCompare(b.title));
-      songs.forEach(song => {
+      const addRow = (box, song, facts) => {
         const button = element('button', 'song-row');
         button.type = 'button';
         button.append(
           element('span', 'song-title', song.title),
-          element('span', 'song-sub', [song.artist, `${song.bpm} BPM`, lastText(song.id)].filter(Boolean).join(' · ')));
+          element('span', 'song-sub', [...facts, lastText(song.id)].filter(Boolean).join(' · ')));
         button.addEventListener('click', () => openSong(song.id));
-        list.appendChild(button);
-      });
+        box.appendChild(button);
+      };
+      songs.forEach(song => addRow(list, song, [song.artist, `${song.bpm} BPM`]));
+      byId('gScales').innerHTML = '';
+      Songs.SCALES.forEach(({ id }) => addRow(byId('gScales'), readSong(id), []));
       byId('gEmpty').hidden = songs.length > 0;
     }
 
     function lastText(id) {
       const last = (state.songRuns[id] || []).slice(-1)[0];
       const lastRiff = (state.riffRuns[id] || []).slice(-1)[0];
-      if (lastRiff && !(last && last.at > lastRiff.at)) return `last: ${count(lastRiff.rounds, 'round')} of the riff`;
+      if (lastRiff && !(last && last.at > lastRiff.at)) return `last: ${count(lastRiff.rounds, 'round')} played`;
       return last ? `last: ${percent(last.clean, last.total)}% clean` : 'not played yet';
     }
 
@@ -2370,7 +2374,7 @@
       window.scrollTo(0, 0);
     }
 
-    const practiceBpm = song => state.songs[song.id].bpm || song.bpm;
+    const practiceBpm = song => (state.songs[song.id] || song).bpm || song.bpm;
 
     // The section to play: { index, name }, or null for the whole song.
     function chosenPart(song) {
@@ -2382,20 +2386,35 @@
       return Songs.songSlots(song, { part: chosen ? chosen.index : null, times: state.prefs.songTimes });
     }
 
-    // A bar as text: "G", "Am D", "G . . D".
-    function barText(bar) {
-      const even = bar.every(chord => chord.beats === bar[0].beats);
-      return bar.map(chord => slotLabel(chord.key) + (even ? '' : ' .'.repeat(chord.beats - 1))).join(' ');
+    // One bar as a box: every chord as wide as it lasts, with a dot per beat under its name.
+    // Returns { el, cells: [{ el, dots }] }, one cell per chord.
+    function barBox(bar) {
+      const el = element('div', 'song-bar');
+      const cells = bar.map(({ key, beats }) => {
+        const cell = element('div', beats === 1 ? 'song-cell short' : 'song-cell');
+        cell.style.flexGrow = beats;
+        const dotRow = element('span', 'song-dots');
+        const dots = Array.from({ length: beats }, () => dotRow.appendChild(element('i')));
+        cell.append(element('span', 'song-cell-name', slotLabel(key)), dotRow);
+        el.appendChild(cell);
+        return { el: cell, dots };
+      });
+      return { el, cells };
     }
+
+    // Bars per row: four like a chord chart, or two when bars are shared by several chords.
+    const barsPerRow = song => (song.sections.some(({ bars }) => bars.some(bar => bar.length > 1)) ? 2 : 4);
 
     function renderSong() {
       const song = readSong(openId);
       byId('gTitle').textContent = song.title;
       byId('gArtist').textContent = song.artist;
       byId('gArtist').hidden = !song.artist;
+      const scale = Songs.scale(song.id);
+      byId('gEditOpen').hidden = byId('gDelete').hidden = !!scale;
       const facts = [`${song.time} time`, `song tempo ${song.bpm} BPM`];
       if (song.pattern) facts.push(`strumming pattern ${Strum.patternLabel(song.pattern)}`);
-      byId('gFacts').textContent = facts.join(' · ');
+      byId('gFacts').textContent = scale ? scale.tip : facts.join(' · ');
       byId('gCapo').hidden = !song.capo;
       byId('gCapo').textContent = `Capo on fret ${song.capo}. The chord shapes are counted from the capo.`;
 
@@ -2417,8 +2436,8 @@
           row.append(tab, learn);
           shown.add(section.riff);
         } else {
-          const bars = element('div', 'song-bars');
-          section.bars.forEach(bar => bars.appendChild(element('span', 'song-bar', barText(bar))));
+          const bars = element('div', `song-bars per-${barsPerRow(song)}`);
+          section.bars.forEach(bar => bars.appendChild(barBox(bar).el));
           row.appendChild(bars);
           shown.add(section.bars);
         }
@@ -2583,7 +2602,9 @@
         judgeSlot: -1,
         shown: null,                       // slot on screen
         shownSection: null,                // first slot of the section on screen
-        boxes: {},                         // slot -> its result box
+        boxes: {},                         // slot -> its cell in the bars, see barBox
+        changeAt: 0,                       // beat of the next different chord (or the end)
+        shownBeat: null,
         soundDelay: soundDelay(),          // measured again from the count-in clicks
         recorder: state.prefs.showDetail ? createSessionRecorder(600) : null,
         expects: Songs.expectedStrums(slots),
@@ -2634,6 +2655,10 @@
         run.shown = slot;
         showSlot(slot);
       }
+      if (Math.floor(beat) !== run.shownBeat) {
+        run.shownBeat = Math.floor(beat);
+        showBeat(run.shownBeat);
+      }
       if (beat < 0) byId('gPlace').textContent = `Get ready… ${clamp(Math.ceil(-beat), 1, run.countIn)}`;
       // During the count-in the beats count up to whole bars, so the same formula fits.
       const beatInBar = Math.floor(Math.max(0, beat + run.countIn)) % run.beats;
@@ -2665,32 +2690,58 @@
       byId('gNow').textContent = current.key ? chordName(current.key) : 'Rest';
       byId('gNowDia').innerHTML = current.key ? diagram(Music.CHORD_BY_KEY[current.key]) : '';
 
-      const next = Songs.nextChange(run.slots, index, run.beats);
-      byId('gNextLabel').textContent = next && next.bars > 1 ? `Next, in ${next.bars} bars` : 'Next';
+      const stretch = Songs.chordStretch(run.slots, index);
+      byId('gNowLength').textContent = `for ${Songs.lengthText(stretch.beats, run.beats)}`;
+      const next = Songs.nextChange(run.slots, index);
       if (!next) byId('gNext').textContent = 'End';
       else byId('gNext').textContent = next.slot.key ? chordName(next.slot.key) : 'Rest';
+      byId('gNextLength').textContent = next ? `for ${Songs.lengthText(next.beats, run.beats)}` : '';
       byId('gNextDia').innerHTML = next && next.slot.key ? diagram(Music.CHORD_BY_KEY[next.slot.key]) : '';
+      run.changeAt = stretch.start + stretch.beats;
 
-      // The section's row of chords, drawn when a section starts.
-      const startsSection = s => run.slots[s].bar === 1 && run.slots[s].start % run.beats === 0;
+      // The section's bars, drawn when a section starts.
+      const startsBar = s => run.slots[s].start % run.beats === 0;
+      const startsSection = s => run.slots[s].bar === 1 && startsBar(s);
       let first = index;
       while (!startsSection(first)) first--;
       if (first !== run.shownSection) {
         run.shownSection = first;
-        byId('gResults').innerHTML = '';
+        const box = byId('gResults');
+        box.innerHTML = '';
+        box.className = `song-bars per-${barsPerRow(run.song)}`;
         run.boxes = {};
-        for (let s = first; s < run.slots.length && (s === first || !startsSection(s)); s++) {
-          run.boxes[s] = element('div', 'res', slotLabel(run.slots[s].key));
-          byId('gResults').appendChild(run.boxes[s]);
-          if (run.results[s] !== null) setResult(s, run.results[s]);
+        for (let s = first; s < run.slots.length && (s === first || !startsSection(s));) {
+          const bar = run.slots.filter((slot, i) => i >= s && slot.start < run.slots[s].start + run.beats);
+          const { el, cells } = barBox(bar);
+          box.appendChild(el);
+          cells.forEach((cell, i) => {
+            run.boxes[s + i] = cell;
+            if (run.results[s + i] !== null) setResult(s + i, run.results[s + i]);
+          });
+          s += bar.length;
         }
       }
-      Object.entries(run.boxes).forEach(([s, box]) => box.classList.toggle('cur', +s === slot));
+      // Three rows at a time (the one before, this one, the next), so all stays on the screen.
+      const perRow = barsPerRow(run.song);
+      const rows = Math.ceil(current.bars / perRow);
+      const top = clamp(Math.floor((current.bar - 1) / perRow) - 1, 0, Math.max(0, rows - BAR_ROWS_SHOWN));
+      [...byId('gResults').children].forEach((el, i) => {
+        const row = Math.floor(i / perRow);
+        el.classList.toggle('off', row < top || row >= top + BAR_ROWS_SHOWN);
+      });
+      Object.entries(run.boxes).forEach(([s, { el }]) => el.classList.toggle('cur', +s === slot));
+    }
+
+    // Every beat: how long until the next chord, and the dot of this beat in the bars.
+    function showBeat(beat) {
+      const left = run.changeAt - Math.max(0, beat);
+      byId('gNextLabel').textContent = run.changeAt >= run.totalBeats || left <= 0 ? 'Next' : `Next, in ${left} ${left === 1 ? 'beat' : 'beats'}`;
+      Object.entries(run.boxes).forEach(([s, { dots }]) => dots.forEach((dot, i) => dot.classList.toggle('on', run.slots[s].start + i === beat)));
     }
 
     function setResult(slot, ok) {
       run.results[slot] = ok;
-      if (run.boxes[slot]) run.boxes[slot].classList.add(ok ? 'ok' : 'miss');
+      if (run.boxes[slot]) run.boxes[slot].el.classList.add(ok ? 'ok' : 'miss');
     }
 
     function onFrame(frame) {

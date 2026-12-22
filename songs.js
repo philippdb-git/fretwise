@@ -335,16 +335,25 @@
     return index < 0 ? slots.length : index;
   }
 
-  // The next different chord after slot `index`: { slot, bars (until then, 0 = this bar) }, or null.
-  function nextChange(slots, index, beatsPerBar) {
-    const current = slots[index] ? slots[index].key : null;
-    for (let i = index + 1; i < slots.length; i++) {
-      if (slots[i].key !== current) {
-        const from = index < 0 ? 0 : slots[index].start;
-        return { slot: slots[i], bars: Math.floor(slots[i].start / beatsPerBar) - Math.floor(from / beatsPerBar) };
-      }
-    }
-    return null;
+  // The stretch of one chord that slot `index` belongs to, across bar lines: { start, beats }.
+  function chordStretch(slots, index) {
+    let first = index, last = index;
+    while (first > 0 && slots[first - 1].key === slots[index].key) first--;
+    while (last < slots.length - 1 && slots[last + 1].key === slots[index].key) last++;
+    return { start: slots[first].start, beats: slots[last].start + slots[last].beats - slots[first].start };
+  }
+
+  // The next different chord after slot `index`: { slot, beats (how long it lasts) }, or null.
+  function nextChange(slots, index) {
+    const next = slots.findIndex((slot, i) => i > index && slot.key !== slots[index].key);
+    return next < 0 ? null : { slot: slots[next], beats: chordStretch(slots, next).beats };
+  }
+
+  // A length in words: "1 beat", "2 beats", "1 bar", "3 bars".
+  function lengthText(beats, beatsPerBar) {
+    const bars = beats / beatsPerBar;
+    const [n, unit] = Number.isInteger(bars) ? [bars, 'bar'] : [beats, 'beat'];
+    return `${n} ${unit}${n === 1 ? '' : 's'}`;
   }
 
   // What the strum timing expects per beat ('D' or '-'), see Music.judgeStrums.
@@ -520,8 +529,45 @@ A | . . . . 0 . 2 . 3 . 2 . 0 . . . |
 E | 0 . 3 . . . . . . . . . . . 3 . |
 `;
 
+  // Scales, always in the app (not among the player's own songs, so they can't be deleted).
+  // The colon keeps their ids apart from the ids of songs, see slug.
+  const SCALES = [{
+    id: 'scale:e-minor-pentatonic',
+    tip: 'Finger 2 plays every fret 2, finger 3 every fret 3. Pick slowly, and let each note ring until the next.',
+    text: `title: Open E minor pentatonic scale
+bpm: 60
+
+[Scale]
+    1 & 2 & 3 & 4 &
+e | . . . . . . . . |
+B | . . . . . . . . |
+G | . . . . . . 0 2 |
+D | . . . . 0 2 . . |
+A | . . 0 2 . . . . |
+E | 0 3 . . . . . . |
+
+    1 & 2 & 3 & 4 &
+e | . . 0 3 0 . . . |
+B | 0 3 . . . 3 0 . |
+G | . . . . . . . 2 |
+D | . . . . . . . . |
+A | . . . . . . . . |
+E | . . . . . . . . |
+
+    1 & 2 & 3 & 4 &
+e | . . . . . . . . |
+B | . . . . . . . . |
+G | 0 . . . . . . . |
+D | . 2 0 . . . . . |
+A | . . . 2 0 . . . |
+E | . . . . . 3 0 . |`,
+  }];
+  const scale = id => SCALES.find(s => s.id === id) || null;
+  const scaleSong = id => ({ ...parseSongs(scale(id).text)[0], id });
+
   const api = {
-    parseSongs, parseBar, slug, withId, planImport, songParts, songRiffs, songSlots, totalBeats, slotAt, nextChange,
+    SCALES, scale, scaleSong,
+    parseSongs, parseBar, slug, withId, planImport, songParts, songRiffs, songSlots, totalBeats, slotAt, chordStretch, nextChange, lengthText,
     expectedStrums, withCapo, clockText, songSummary, makeBackup, readBackup, EXAMPLES, MIN_BPM, MAX_BPM,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

@@ -204,6 +204,10 @@
         <div class="song-list" id="gSongs"></div>
         <button class="btn primary wide" id="gImportOpen" type="button">Import songs or riffs</button>
         <button class="btn ghost wide" id="gAdd" type="button">Type or paste a song or tab</button>
+        <div>
+          <h2 class="scales-head">Scales</h2>
+          <div class="song-list" id="gScales"></div>
+        </div>
         <input type="file" id="gFile" accept=".txt,.json,text/plain,application/json" hidden>
       </div>
 
@@ -282,11 +286,11 @@ E|-0-3-----|</pre>
         <div class="run-head"><span id="gPlace">Get ready…</span><button class="btn ghost small" id="gStop" type="button">Stop</button></div>
         <p class="song-capo" id="gRunCapo" hidden></p>
         <div class="run-chords song-chords">
-          <div class="now"><div class="eyebrow">Now</div><div class="chord-name" id="gNow">–</div><div class="diagram" id="gNowDia"></div></div>
-          <div class="next"><div class="eyebrow" id="gNextLabel">Next</div><div class="chord-name" id="gNext">–</div><div class="diagram small" id="gNextDia"></div></div>
+          <div class="now"><div class="eyebrow">Now</div><div class="chord-name" id="gNow">–</div><div class="song-length" id="gNowLength"></div><div class="diagram" id="gNowDia"></div></div>
+          <div class="next"><div class="eyebrow" id="gNextLabel">Next</div><div class="chord-name" id="gNext">–</div><div class="song-length" id="gNextLength"></div><div class="diagram small" id="gNextDia"></div></div>
         </div>
         <div class="beats" id="gBeatDots"></div>
-        <div class="results" id="gResults"></div>
+        <div class="song-bars" id="gResults"></div>
         <div class="sg-feedback" id="gFeedback" aria-live="polite">&nbsp;</div>
         <div class="timing-meter" id="gMeter" aria-hidden="true">
           <div class="tm-zone"></div><div class="tm-centre"></div>

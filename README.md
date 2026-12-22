@@ -84,6 +84,8 @@ pattern: D-DU-UDU      (optional, only shown: D down, U up, - no strum, one per 
 [Verse]                no bars: the earlier section again
 ```
 
+Scales (`SCALES` in `songs.js`) are always at the bottom of the list. They work like riffs.
+
 Riffs are tab in their own section, one note at a time. Normal tab works (`A|-0-2-3h5-|`); with a
 count line above it, the rhythm is known too (not used yet: the app waits for each note):
 
