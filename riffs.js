@@ -265,6 +265,7 @@
     let readings = [];         // the latest pitches (MIDI, or null), newest last
     let peakDb = START_PEAK_DB;
     let position = 0;          // notes played right so far
+    let lastHeard = null;      // the last right note as it was heard (maybe in another octave)
     let attack = -Infinity;    // time of the latest attack
     let usedAttack = -Infinity; // the attack that belongs to the last right note
     let afterSkip = false;     // a skipped note: what still rings doesn't count
@@ -371,12 +372,17 @@
 
       const rose = newAttack && share && shareOf(share, wanted) >= RISE_RIGHT;
       const steadyPitch = readings.slice(-4).filter(reading => sameNote(reading, wanted));
-      const right = rose || (steadyPitch.length >= RIGHT_READINGS
+      // An octave jump (low D, then high D): the last note ringing on is also "a D", so hearing
+      // it unchanged isn't enough. It takes the other octave, or a pick that added a D.
+      const onlyRings = previous != null && previous !== wanted && samePitchClass(previous, wanted)
+        && steadyPitch.some(reading => near(reading, lastHeard));
+      const right = rose || (steadyPitch.length >= RIGHT_READINGS && !onlyRings
         && (previous == null || samePitchClass(previous, wanted) || !ringsOn(Math.round(steadyPitch[0]))));
       // The same note again (or its octave) must be played again, not just ring on.
       if (right && (newAttack || !afterSkip && (previous == null || !samePitchClass(previous, wanted)))) {
         events.push({ type: 'right', index, round, midi: wanted, time });
         position++;
+        lastHeard = steadyPitch.length ? Math.round(steadyPitch[steadyPitch.length - 1]) : wanted;
         // Without an attack of its own (a slide, or already ringing at the start), this moment
         // stands in for it, so the same sound can't count twice. Its pick may still follow: a
         // finger landing on the string can sound the note just before.

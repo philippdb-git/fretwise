@@ -139,6 +139,14 @@ check('a wrong note is reported once, and the right one still counts', tell(foll
 check('a wrong note between the last and the next, held for long', tell(follow([45, 50], play([45, 47, 50], { gap: 0.7 }))), '+45 !47 +50');
 check('...but not when it only passes by', tell(follow([45, 50], play([45, 47, 50], { gap: 0.2 }))), '+45 +50');
 check('the right note an octave higher counts', tell(follow([45, 48], play([57, 48]))), '+45 +48');
+check('an octave jump, up and down', tell(follow([53, 50, 62, 62, 50], play([53, 50, 62, 62, 50]))), '+53 +50 +62 +62 +50');
+check('...played in one octave it counts too', tell(follow([53, 50, 62, 60], play([53, 50, 50, 48]))), '+53 +50 +62 +60');
+{
+  // A low D rings on while a finger knocks the guitar: that is not the high D.
+  const knocked = play([53, 50], { gap: 0.7 });
+  for (let i = 0; i < 0.03 * SR; i++) knocked[Math.round(2.0 * SR) + i] += 0.12 * (((Math.sin(i * 78.233) * 43758.5453) % 1)) * Math.exp(-i / (0.006 * SR));
+  check('...a knock while the low note rings is not the high one', tell(follow([53, 50, 62], knocked)), '+53 +50');
+}
 check('the right note two octaves away counts too', tell(follow([64, 67], play([40, 43]))), '+64 +67');
 const ringing = play([45]).subarray(Math.round(0.9 * SR)); // starts in the middle of the note
 check('one sound counts once, even if it rang before the start', tell(follow([45, 45, 45, 50], ringing)), '+45');
@@ -207,6 +215,11 @@ if (roundFrom(5, 6)) {
   check('...two rounds with an A too many each', [roundFrom(57, 71), roundFrom(76, 94.5)], [[15, [45]], [15, [45]]]);
   check('...a B ringing out is not the next note', recording('riff_come_as_you_are.wav', 28.05, [47, 40, 40], 33.6), [1, []]);
 } else console.log('skipped: recordings/riff_come_as_you_are.wav is not here');
+
+// Sunshine of Your Love: ends on a low D, starts again on two high ones.
+const sunshine = recording('riff_sunshine.wav', 106.6, [62, 62, 60, 62, 57, 56, 55, 50, 53, 50]);
+if (sunshine) check('16 rounds: the low D ringing on is not the high D; one open A and two open Es', sunshine, [160, [45, 40, 40]]);
+else console.log('skipped: recordings/riff_sunshine.wav is not here');
 
 // ---------------------------------------------------------------- summary
 console.log('\nSummary');
