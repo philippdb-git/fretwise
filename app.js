@@ -23,7 +23,7 @@
   const NBSP = '\u00a0';
   // Shown in session recordings, so a replay knows which version judged them (keep in step
   // with VERSION in sw.js).
-  const APP_VERSION = 'v40';
+  const APP_VERSION = 'v41';
 
   // The page and the scripts must be of the same version: an old index.html from the browser's
   // cache lacks elements this script needs. Then fetch the new page and load again, once.

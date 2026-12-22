@@ -132,6 +132,8 @@ const line = [40, 43, 45, 47, 45, 43, 40];
 check('string changes on the low strings', tell(follow(line, play(line))), '+40 +43 +45 +47 +45 +43 +40');
 check('...with the notes before ringing on at half volume', tell(follow(line, play(line, { ring: 0.5 }))), '+40 +43 +45 +47 +45 +43 +40');
 check('...and at eighth notes, 120 BPM', tell(follow(line, play(line, { gap: 0.25 }))), '+40 +43 +45 +47 +45 +43 +40');
+check('...and with the notes before ringing on at full volume', tell(follow(line, play(line, { ring: 1 }))), '+40 +43 +45 +47 +45 +43 +40');
+check('a low E under a ringing B is heard, and the B is not a wrong note', tell(follow([47, 40, 40, 47], play([47, 40, 40, 47], { gap: 0.7, ring: 1 }))), '+47 +40 +40 +47');
 check('the same note twice needs two picks', [tell(follow([45, 45, 47], play([45]))), tell(follow([45, 45, 47], play([45, 45, 47])))], ['+45', '+45 +45 +47']);
 check('a wrong note is reported once, and the right one still counts', tell(follow([45, 48, 50], play([45, 49, 48, 50]))), '+45 !49 +48 +50');
 check('a wrong note between the last and the next, held for long', tell(follow([45, 50], play([45, 47, 50], { gap: 0.7 }))), '+45 !47 +50');
@@ -171,11 +173,11 @@ check('two rounds are followed without a wrong note', [twoRounds.filter(e => e.t
 
 // ---------------------------------------------------------------- real recordings
 console.log('\nReal recordings');
-const recording = (name, from, midis) => {
+const recording = (name, from, midis, to = Infinity) => {
   const file = path.join(__dirname, '..', 'recordings', name);
   if (!fs.existsSync(file)) return null;
   const { x, rate } = readWav(file);
-  const all = follow(midis, x.subarray(Math.round(from * rate)), rate);
+  const all = follow(midis, x.subarray(Math.round(from * rate), Math.min(x.length, Math.round(to * rate))), rate);
   return [all.filter(e => e.type === 'right').length, all.filter(e => e.type === 'wrong').map(e => e.midi)];
 };
 const free = recording('riff_free_7notes.wav', 9.3, riff.notes.map(n => Riffs.noteMidi(n)));
@@ -196,6 +198,15 @@ if (fs.existsSync(file)) {
 const click = recording('riff_click60_6notes.wav', 4.2, [52, 55, 52, 50, 48, 47]);
 if (click) check('5½ rounds with the metronome running', click, [33, []]);
 else console.log('skipped: recordings/riff_click60_6notes.wav is not here');
+
+// Come As You Are: low E and A string, the B ringing on into the low Es.
+const asYouAre = [40, 40, 41, 42, 45, 42, 45, 42, 42, 41, 40, 47, 40, 40, 47];
+const roundFrom = (from, to) => recording('riff_come_as_you_are.wav', from, asYouAre, to);
+if (roundFrom(5, 6)) {
+  check('string changes: a round without a wrong note', roundFrom(5, 23.6), [15, []]);
+  check('...two rounds with an A too many each', [roundFrom(57, 71), roundFrom(76, 94.5)], [[15, [45]], [15, [45]]]);
+  check('...a B ringing out is not the next note', recording('riff_come_as_you_are.wav', 28.05, [47, 40, 40], 33.6), [1, []]);
+} else console.log('skipped: recordings/riff_come_as_you_are.wav is not here');
 
 // ---------------------------------------------------------------- summary
 console.log('\nSummary');
