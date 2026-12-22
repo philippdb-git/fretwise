@@ -211,7 +211,9 @@
   // ======================================================================
   // 2. Following the notes: wait for each one
   // ======================================================================
-  // Tuned on two real recordings (tools and numbers in test/riffs.test.js).
+  // Two parts: the note meter measures the sound and knows nothing about the riff; the note
+  // follower knows the riff and decides what counts. Tuned on the real recordings in
+  // test/riffs.test.js.
 
   const HOP = 1024;             // samples between two pitch readings (21 ms at 48 kHz)
   const WINDOW = 4096;          // samples per pitch reading (85 ms)
@@ -233,6 +235,7 @@
   const RISE_HARMONICS = 4;
   const RISE_LOW = 40, RISE_HIGH = 88; // notes compared (low E to fret 24 of the high E)
   const RISE_RIGHT = 0.7;       // the wanted note rose at least this much of the note that rose most
+  const RISE_WRONG = 0.5;       // a wrong note must have risen at least this much
   const RISE_NEW = 0.2;         // this share of the note that rose most must be new (a click adds nothing)
   const RISE_BELOW_PEAK_DB = 20; // and it can't be quieter than this against the recent loudest sound
   const RING_CHECK_S = 0.35;    // a note as loud this long ago was ringing already
@@ -244,51 +247,42 @@
   const REPEAT_FRESH_DB = 12;   // it is at most this below its last pick, and either ...
   const REPEAT_CLICK_DB = 8;    // ... the pick clicked: the high frequencies jumped this much, or
   const REPEAT_GAP_DB = 10;     // ... the pick stopped the string: a short gap this deep before it
-  const GAP_WINDOW_S = 0.05;
   const QUICK_REPEAT_S = 0.3;   // this soon after the last pick, any attack counts: noises come later
-  const QUICK_WINDOW_S = 0.1;   // sound needed after an attack to look for them
+  const QUICK_WINDOW_S = 0.1;   // sound needed after an attack to look for these signs
+  const STALE_ATTACK_S = 0.5;   // no longer after it: the meter only remembers the last second
+  // Where to look for the pick's click and the gap, in seconds from the attack.
   const CLICK_BLOCK_S = 0.005;
-  const RISE_WRONG = 0.5;       // a wrong note must have risen at least this much
-  const NEW_ATTACK_S = 0.12;    // a repeated note needs an attack at least this long after the last
+  const CLICK_FROM_S = -0.02, CLICK_TO_S = 0.04;
+  const CLICK_BEFORE_FROM_S = -0.12, CLICK_BEFORE_TO_S = -0.03; // compared with this
+  const GAP_FROM_S = -0.12, GAP_TO_S = 0.035, GAP_STEP_S = 0.01;
+  const GAP_WINDOW_S = 0.05;
 
+  const NEW_ATTACK_S = 0.12;    // a new pick comes at least this long after the last one
   const OWN_ATTACK_S = 0.3;     // an attack longer ago than this wasn't the note's own pick
   const EARLY_S = 0.1;          // a note heard without an attack can come this long before its pick
 
-  // midis: the notes of the riff, played round after round. feed(samples) takes all mic
-  // samples in order and returns what happened:
-  //   { type: 'right', index, round, midi, time } or { type: 'wrong', index, round, midi, time }
-  // (time in seconds of audio fed). Lenient on purpose: the right note in any octave counts,
-  // and so does any way of getting to a note (picked, hammered, slid).
-  function createNoteFollower(sampleRate, midis) {
-    const detector = Music.createOnsetDetector(sampleRate, { refractory: 0.1 });
-    const ring = new Float32Array(WINDOW);
+  const near = (reading, midi) => reading != null && Math.abs(reading - midi) < TOLERANCE;
+  // The same note in any octave.
+  const sameNote = (reading, midi) => reading != null && near(reading, midi + 12 * Math.round((reading - midi) / 12));
+  const samePitchClass = (a, b) => (a - b) % 12 === 0;
+  // The largest share of a note in any octave.
+  const shareOf = (share, midi) => Math.max(...Object.keys(share).filter(m => samePitchClass(m, midi)).map(m => share[m]));
+  const toDb = amplitude => 20 * Math.log10(amplitude + 1e-6);
+  const HARMONICS = Array.from({ length: RISE_HARMONICS }, (_, i) => i + 1);
+
+  // Keeps the last second of sound and measures notes in it. Knows nothing about the riff.
+  function createNoteMeter(sampleRate) {
+    const ring = new Float32Array(WINDOW); // the latest samples, for readPitch
     let filled = 0;            // samples fed so far
-    // The last second, decimated, for pickedNotes.
+    // The last second, decimated, to compare notes around an attack.
     const slowRate = sampleRate / RISE_DECIMATE;
     const slow = new Float32Array(Math.ceil(slowRate));
     let slowFilled = 0, slowSum = 0;
-    let picked = null;         // { attack, share: note -> how much it rose (1 = most) }
     // The last second of high-frequency loudness (dB per CLICK_BLOCK_S), for clickAt.
     const clickBlock = Math.round(CLICK_BLOCK_S * sampleRate);
     const clicks = new Float32Array(Math.ceil(1 / CLICK_BLOCK_S)).fill(-120);
     let clickSum = 0, lastSample = 0;
-    let strength = null;       // of the last right note's pick: { at, db (null until measured) }
-    let repick = -Infinity;    // the latest attack known to have picked the same note again
-    const hop = new Float32Array(HOP);
-    let inHop = 0;
-    let readings = [];         // the latest pitches (MIDI, or null), newest last
-    let peakDb = START_PEAK_DB;
-    let position = 0;          // notes played right so far
-    let lastHeard = null;      // the last right note as it was heard (maybe in another octave)
-    let attack = -Infinity;    // time of the latest attack
-    let usedAttack = -Infinity; // the attack that belongs to the last right note
-    let afterSkip = false;     // a skipped note: what still rings doesn't count
-    let reported = null;       // wrong note already reported for this attack: { midi, attack }
-
-    const near = (reading, midi) => reading != null && Math.abs(reading - midi) < TOLERANCE;
-    // The same note in any octave.
-    const sameNote = (reading, midi) => reading != null && near(reading, midi + 12 * Math.round((reading - midi) / 12));
-    const samePitchClass = (a, b) => (a - b) % 12 === 0;
+    let peakDb = START_PEAK_DB; // the recent loudest sound
 
     const riseLength = Math.round(RISE_WINDOW_S * slowRate);
     const taper = length => Float32Array.from({ length }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / length));
@@ -308,11 +302,9 @@
       }
       return 4 * Math.sqrt(Math.max(0, last * last + before * before - coefficient * last * before)) / samples.length;
     }
-    const HARMONICS = Array.from({ length: RISE_HARMONICS }, (_, i) => i + 1);
 
     // Loudness of a note (its first harmonics) in such a window.
     const loudnessOf = (samples, midi) => HARMONICS.reduce((sum, h) => sum + toneLevel(samples, Music.midiToFreq(midi) * h), 0);
-    const toDb = amplitude => 20 * Math.log10(amplitude + 1e-6);
     // The windows just before and just after an attack.
     const windowBefore = at => slowWindow(Math.max(0, Math.round((at - RISE_BEFORE_S) * slowRate) - riseLength));
     const windowAfter = at => slowWindow(Math.round((at + RISE_AFTER_S) * slowRate));
@@ -322,8 +314,8 @@
     function clickAt(at) {
       const level = seconds => clicks[Math.max(0, Math.floor((at + seconds) / CLICK_BLOCK_S)) % clicks.length];
       let peak = -120, before = 0, count = 0;
-      for (let t = -0.02; t < 0.04; t += CLICK_BLOCK_S) peak = Math.max(peak, level(t));
-      for (let t = -0.12; t < -0.03; t += CLICK_BLOCK_S) {
+      for (let t = CLICK_FROM_S; t < CLICK_TO_S; t += CLICK_BLOCK_S) peak = Math.max(peak, level(t));
+      for (let t = CLICK_BEFORE_FROM_S; t < CLICK_BEFORE_TO_S; t += CLICK_BLOCK_S) {
         before += level(t);
         count++;
       }
@@ -333,25 +325,11 @@
     // How far a ringing note drops for a moment around an attack (dB below `level`).
     function gapAt(at, midi, level) {
       let lowest = level;
-      for (let t = -0.12; t < 0.035; t += 0.01) {
+      for (let t = GAP_FROM_S; t < GAP_TO_S; t += GAP_STEP_S) {
         const start = Math.max(0, Math.round((at + t) * slowRate));
         lowest = Math.min(lowest, toDb(loudnessOf(slowWindow(start, gapTaper), midi)));
       }
       return level - lowest;
-    }
-
-    // Whether the latest attack picked the note that was ringing already.
-    function pickedAgain(midi, time) {
-      if (attack < usedAttack + QUICK_REPEAT_S) return true;
-      if (time < attack + QUICK_WINDOW_S || time > attack + 0.5) return false;
-      const now = toDb(loudnessOf(slowWindow(slowFilled - quickTaper.length, quickTaper), midi));
-      const fresh = strength && strength.db != null ? now - strength.db : 0; // against its last pick
-      if (fresh >= -REPEAT_FRESH_DB && clickAt(attack) >= REPEAT_CLICK_DB) return true;
-      const before = toDb(loudnessOf(windowBefore(attack), midi));
-      if (fresh >= -REPEAT_FRESH_DB && gapAt(attack, midi, Math.min(before, now)) >= REPEAT_GAP_DB) return true;
-      if (!heardAfter(time, attack)) return false;
-      const after = toDb(loudnessOf(windowAfter(attack), midi));
-      return after >= before + REPEAT_GAIN_DB || (strength && strength.db != null && after >= strength.db - REPEAT_FULL_DB);
     }
 
     // Whether a note was as loud a moment ago: then it only rings on.
@@ -388,9 +366,7 @@
       return rise;
     }
 
-    // The largest share of a note in any octave.
-    const shareOf = (share, midi) => Math.max(...Object.keys(share).filter(m => samePitchClass(m, midi)).map(m => share[m]));
-
+    // The pitch sounding now (MIDI, with cents as a fraction), or null: too quiet or unclear.
     function readPitch() {
       // Half the sample rate is plenty for these pitches and four times faster.
       const half = new Float32Array(WINDOW / 2);
@@ -407,96 +383,167 @@
       return pitch ? Music.freqToMidi(pitch.freq) : null;
     }
 
+    return {
+      add(sample) {
+        ring[filled % WINDOW] = sample;
+        filled++;
+        slowSum += sample;
+        clickSum += (sample - lastSample) ** 2;
+        lastSample = sample;
+        if (filled % clickBlock === 0) {
+          clicks[(filled / clickBlock - 1) % clicks.length] = 10 * Math.log10(clickSum / clickBlock + 1e-12);
+          clickSum = 0;
+        }
+        if (filled % RISE_DECIMATE === 0) {
+          slow[slowFilled++ % slow.length] = slowSum / RISE_DECIMATE;
+          slowSum = 0;
+        }
+      },
+      get time() { return filled / sampleRate; },   // seconds of audio fed
+      get ready() { return filled >= WINDOW; },     // enough for a pitch
+      readPitch, heardAfter, clickAt, gapAt, pickedNotes, ringsOn,
+      // Loudness (dB) of a note just before and after an attack, and right now.
+      dbBefore: (at, midi) => toDb(loudnessOf(windowBefore(at), midi)),
+      dbAfter: (at, midi) => toDb(loudnessOf(windowAfter(at), midi)),
+      dbNow: midi => toDb(loudnessOf(slowWindow(slowFilled - quickTaper.length, quickTaper), midi)),
+    };
+  }
+
+  // midis: the notes of the riff, played round after round. feed(samples) takes all mic
+  // samples in order and returns what happened:
+  //   { type: 'right', index, round, midi, time } or { type: 'wrong', index, round, midi, time }
+  // (time in seconds of audio fed). Lenient on purpose: the right note in any octave counts,
+  // and so does any way of getting to a note (picked, hammered, slid).
+  function createNoteFollower(sampleRate, midis) {
+    const detector = Music.createOnsetDetector(sampleRate, { refractory: 0.1 });
+    const meter = createNoteMeter(sampleRate);
+    const hop = new Float32Array(HOP);
+    let inHop = 0;
+    let readings = [];         // the latest pitches (MIDI, or null), newest last
+    let position = 0;          // notes played right so far
+    let attack = -Infinity;    // time of the latest attack
+    let picked = null;         // what it added: { attack, share: note -> how much it rose (1 = most) }
+    let repick = -Infinity;    // the latest attack known to have picked the same note again
+    let last = null;           // the last right note: { midi (as heard, maybe in another octave), at, db (of its pick, null until measured) }
+    let usedAttack = -Infinity; // the attack that belongs to the last right note
+    let afterSkip = false;     // a skipped note: what still rings doesn't count
+    let reported = null;       // wrong note already reported for this attack: { midi, attack }
+
+    // Whether the latest attack picked the note that was ringing already.
+    function pickedAgain(time) {
+      const { midi, db } = last;
+      if (attack < usedAttack + QUICK_REPEAT_S) return true;
+      if (time < attack + QUICK_WINDOW_S || time > attack + STALE_ATTACK_S) return false;
+      const now = meter.dbNow(midi);
+      const fresh = db != null ? now - db : 0; // against its last pick
+      if (fresh >= -REPEAT_FRESH_DB && meter.clickAt(attack) >= REPEAT_CLICK_DB) return true;
+      const before = meter.dbBefore(attack, midi);
+      if (fresh >= -REPEAT_FRESH_DB && meter.gapAt(attack, midi, Math.min(before, now)) >= REPEAT_GAP_DB) return true;
+      if (!meter.heardAfter(time, attack)) return false;
+      const after = meter.dbAfter(attack, midi);
+      return after >= before + REPEAT_GAIN_DB || (db != null && after >= db - REPEAT_FULL_DB);
+    }
+
+    // What the player should play now, and what was heard of the latest attack.
+    function situation(time) {
+      const wanted = midis[position % midis.length];
+      const previous = position ? midis[(position - 1) % midis.length] : null;
+      return {
+        time, wanted, previous,
+        newAttack: afterSkip ? attack > usedAttack : attack >= usedAttack + NEW_ATTACK_S,
+        share: picked && picked.attack === attack ? picked.share : null,
+        repeats: !afterSkip && previous === wanted,
+        sameName: previous != null && samePitchClass(previous, wanted), // the same note, maybe in another octave
+      };
+    }
+
+    // The right note as it was heard (MIDI), or null.
+    function rightNote({ wanted, previous, newAttack, share, repeats, sameName }) {
+      const steady = readings.slice(-4).filter(reading => sameNote(reading, wanted));
+      const rose = newAttack && share && shareOf(share, wanted) >= RISE_RIGHT;
+      if (!rose) {
+        if (steady.length < RIGHT_READINGS) return null;
+        // An octave jump (low D, then high D): the last note ringing on is also "a D", so hearing
+        // it unchanged isn't enough. It takes the other octave, or a pick that added a D.
+        if (sameName && previous !== wanted && steady.some(reading => near(reading, last && last.midi))) return null;
+        if (previous != null && !sameName && meter.ringsOn(Math.round(steady[0]))) return null;
+      }
+      // The same note again (or its octave) must be played again, not just ring on.
+      if (repeats && repick < usedAttack + NEW_ATTACK_S) return null;
+      if (!newAttack && (afterSkip || sameName)) return null;
+      return steady.length ? Math.round(steady[steady.length - 1]) : wanted;
+    }
+
+    // A steady wrong note (MIDI), or null.
+    function wrongNote({ wanted, previous, newAttack, share }) {
+      const latest = readings[readings.length - 1];
+      // Judge a wrong note by what its own pick added, not by a string that rang before it.
+      if (latest == null || !newAttack || !share) return null;
+      const heard = Math.round(latest);
+      if (shareOf(share, heard) < RISE_WRONG) return null;
+      if (samePitchClass(heard, wanted) || (previous != null && samePitchClass(heard, previous))) return null;
+      if (reported && reported.midi === heard && reported.attack === attack) return null;
+      const passing = previous != null && heard > Math.min(previous, wanted) && heard < Math.max(previous, wanted);
+      const needed = passing ? PASSING_READINGS : WRONG_READINGS;
+      return readings.length >= needed && readings.slice(-needed).every(reading => near(reading, heard)) ? heard : null;
+    }
+
+    // To the next note of the riff.
+    function moveOn() {
+      position++;
+      readings = [];
+      reported = null;
+    }
+
+    // After every HOP samples: one more pitch reading, then what it means.
     function endHop(events) {
       detector.process(hop).forEach(onset => { attack = onset.sample / sampleRate; });
-      const time = filled / sampleRate;
-      if (filled < WINDOW) return;
-      readings.push(readPitch());
+      const time = meter.time;
+      if (!meter.ready) return;
+      readings.push(meter.readPitch());
       if (readings.length > PASSING_READINGS) readings.shift();
-
-      const index = position % midis.length;
-      const round = Math.floor(position / midis.length);
-      const wanted = midis[index];
-      const previous = position ? midis[(position - 1) % midis.length] : null;
-      const newAttack = afterSkip ? attack > usedAttack : attack >= usedAttack + NEW_ATTACK_S;
-
-      // Once enough was heard after an attack: which note it added.
-      if (attack > -Infinity && (!picked || picked.attack !== attack) && heardAfter(time, attack)) {
-        picked = { attack, share: pickedNotes(attack) };
+      // Once enough was heard after an attack: which note it added, and how loud the last one was.
+      if (attack > -Infinity && (!picked || picked.attack !== attack) && meter.heardAfter(time, attack)) {
+        picked = { attack, share: meter.pickedNotes(attack) };
       }
-      const share = picked && picked.attack === attack ? picked.share : null;
+      if (last && last.db == null && meter.heardAfter(time, last.at)) last.db = meter.dbAfter(last.at, last.midi);
 
-      // The same note again: a noise while it rings on isn't a pick.
-      if (strength && strength.db == null && heardAfter(time, strength.at)) strength.db = toDb(loudnessOf(windowAfter(strength.at), lastHeard));
-      const repeats = !afterSkip && previous === wanted;
-      if (repeats && newAttack && repick !== attack && pickedAgain(lastHeard, time)) repick = attack;
+      const now = situation(time);
+      if (now.repeats && now.newAttack && repick !== attack && pickedAgain(time)) repick = attack;
 
-      const rose = newAttack && share && shareOf(share, wanted) >= RISE_RIGHT;
-      const steadyPitch = readings.slice(-4).filter(reading => sameNote(reading, wanted));
-      // An octave jump (low D, then high D): the last note ringing on is also "a D", so hearing
-      // it unchanged isn't enough. It takes the other octave, or a pick that added a D.
-      const onlyRings = previous != null && previous !== wanted && samePitchClass(previous, wanted)
-        && steadyPitch.some(reading => near(reading, lastHeard));
-      const right = rose || (steadyPitch.length >= RIGHT_READINGS && !onlyRings
-        && (previous == null || samePitchClass(previous, wanted) || !ringsOn(Math.round(steadyPitch[0]))));
-      // The same note again (or its octave) must be played again, not just ring on.
-      if (right && (!repeats || repick >= usedAttack + NEW_ATTACK_S) && (newAttack || !afterSkip && (previous == null || !samePitchClass(previous, wanted)))) {
-        events.push({ type: 'right', index, round, midi: wanted, time });
-        position++;
-        lastHeard = steadyPitch.length ? Math.round(steadyPitch[steadyPitch.length - 1]) : wanted;
+      const place = { index: position % midis.length, round: Math.floor(position / midis.length) };
+      const right = rightNote(now);
+      if (right != null) {
+        events.push({ type: 'right', ...place, midi: now.wanted, time });
         // Without an attack of its own (a slide, or already ringing at the start), this moment
         // stands in for it, so the same sound can't count twice. Its pick may still follow: a
         // finger landing on the string can sound the note just before.
-        usedAttack = newAttack && time - attack < OWN_ATTACK_S ? attack : time + EARLY_S;
-        strength = { at: newAttack && time - attack < OWN_ATTACK_S ? attack : time - RISE_WINDOW_S, db: null };
+        const own = now.newAttack && time - attack < OWN_ATTACK_S;
+        usedAttack = own ? attack : time + EARLY_S;
+        last = { midi: right, at: own ? attack : time - RISE_WINDOW_S, db: null };
         afterSkip = false;
-        readings = [];
-        reported = null;
+        moveOn();
         return;
       }
-
-      const last = readings[readings.length - 1];
-      // Judge a wrong note by what its own pick added, not by a string that rang before it.
-      if (last == null || !newAttack || !share) return;
-      const heard = Math.round(last);
-      if (shareOf(share, heard) < RISE_WRONG) return;
-      if (samePitchClass(heard, wanted) || (previous != null && samePitchClass(heard, previous))) return;
-      if (reported && reported.midi === heard && reported.attack === attack) return;
-      const passing = previous != null && heard > Math.min(previous, wanted) && heard < Math.max(previous, wanted);
-      const needed = passing ? PASSING_READINGS : WRONG_READINGS;
-      const steady = readings.length >= needed && readings.slice(-needed).every(reading => near(reading, heard));
-      if (steady) {
-        reported = { midi: heard, attack };
-        events.push({ type: 'wrong', index, round, midi: heard, time });
+      const wrong = wrongNote(now);
+      if (wrong != null) {
+        reported = { midi: wrong, attack };
+        events.push({ type: 'wrong', ...place, midi: wrong, time });
       }
     }
 
     return {
       // Moves on without the note (it isn't recognised, or too hard for now).
       skip() {
-        position++;
-        usedAttack = filled / sampleRate;
+        usedAttack = meter.time;
         afterSkip = true;
-        readings = [];
-        reported = null;
+        moveOn();
       },
       feed(samples) {
         const events = [];
         for (let i = 0; i < samples.length; i++) {
           hop[inHop++] = samples[i];
-          ring[filled % WINDOW] = samples[i];
-          filled++;
-          slowSum += samples[i];
-          clickSum += (samples[i] - lastSample) ** 2;
-          lastSample = samples[i];
-          if (filled % clickBlock === 0) {
-            clicks[(filled / clickBlock - 1) % clicks.length] = 10 * Math.log10(clickSum / clickBlock + 1e-12);
-            clickSum = 0;
-          }
-          if (filled % RISE_DECIMATE === 0) {
-            slow[slowFilled++ % slow.length] = slowSum / RISE_DECIMATE;
-            slowSum = 0;
-          }
+          meter.add(samples[i]);
           if (inHop === HOP) {
             inHop = 0;
             endHop(events);
