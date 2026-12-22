@@ -15,6 +15,7 @@
 // FRETWISE_SENS=auto|1..10 judges with another mic sensitivity than the recording's.
 const path = require('path');
 const Music = require('../music.js');
+const { withCapo } = require('../songs.js');
 const { readWav } = require('./wav.js');
 const { N, spectrumDb } = require('./spectrum.js');
 
@@ -56,7 +57,7 @@ function replay(file) {
     const rms = Math.sqrt(sum / RMS_WINDOW);
     const audioTime = timeOf(end);
     const key = expectedAt(audioTime);
-    const chord = Music.CHORD_BY_KEY[key];
+    const chord = withCapo(Music.CHORD_BY_KEY[key], info.capo || 0); // songs can have a capo
     const level = levels.update(rms, t, sens);
     const frame = { loud: level.loud, rms, dt: HOP_MS, sinceOnset: level.sinceOnset, onsetId: level.onsetId, gate: level.gate };
     if (level.loud && chord) {

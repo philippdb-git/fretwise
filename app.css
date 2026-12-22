@@ -930,3 +930,47 @@ button.slot { min-height: 72px; }
 .pfc-directions { display: flex; flex-direction: column; gap: 6px; }
 .pfc-direction { display: flex; justify-content: space-between; gap: 10px; font-weight: 600; }
 .pfc-direction span:last-child { color: var(--muted); font-weight: 500; text-align: right; }
+
+/* ---------------------------------------------------------------- songs */
+.seg.three { grid-template-columns: 1fr 1.15fr .8fr; }
+.seg.three button { font-size: .9rem; line-height: 1.15; padding: 4px; }
+.row.start { justify-content: flex-start; }
+.song-list { display: flex; flex-direction: column; gap: 8px; }
+.song-list:empty { display: none; }
+.song-row {
+  display: flex; flex-direction: column; gap: 2px;
+  width: 100%; padding: 12px 14px; text-align: left;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--surface);
+}
+.song-title { font-weight: 700; font-size: 1.05rem; }
+.song-sub { color: var(--muted); font-size: .88rem; }
+.song-capo { margin: 0; font-weight: 700; }
+.song-sheet { display: flex; flex-direction: column; gap: 12px; }
+.song-section { display: flex; flex-direction: column; gap: 6px; }
+.song-section-name { font-weight: 700; font-size: .95rem; }
+/* Four bars per row, like a chord chart. */
+.song-bars { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.song-bar {
+  display: grid; place-items: center; text-align: center;
+  min-height: 36px; padding: 4px 2px; min-width: 0; overflow-wrap: anywhere;
+  border-radius: 8px; background: var(--bg); border: 1px solid var(--line);
+  font-weight: 700; font-size: .92rem; line-height: 1.15;
+}
+.song-delete { align-self: flex-start; color: var(--bad); }
+#gText {
+  width: 100%; box-sizing: border-box; padding: 12px; resize: vertical;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink);
+  font: 16px/1.45 ui-monospace, "Roboto Mono", Menlo, Consolas, monospace;
+}
+.song-check, .import-group { padding: 10px 12px; border-radius: 12px; background: var(--bg); overflow-wrap: anywhere; }
+.song-check p, .import-group p { margin: 0; }
+.song-check p + p, .import-group p + p { margin-top: 6px; }
+.song-check.good, .import-group.good { background: var(--good-soft); }
+.song-check.bad, .import-group.bad { background: var(--bad-soft); }
+.import-plan { display: flex; flex-direction: column; gap: 10px; }
+.song-help { padding-bottom: 12px; font-size: .92rem; }
+.song-help p { margin: 0 0 8px; }
+.song-help code { font-weight: 700; background: var(--bg); padding: 1px 5px; border-radius: 6px; }
+.song-chords { align-items: flex-start; }
+.song-chords .now .chord-name { font-size: 3rem; line-height: 1.1; }
+.btn:disabled { opacity: .45; }

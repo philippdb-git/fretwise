@@ -512,7 +512,7 @@
     const unchecked = [];
     chord.frets.forEach((fret, string) => {
       if (fret >= 0) return;
-      const open = STRINGS[string].midi;
+      const open = STRINGS[string].midi + (chord.capo || 0); // capo: see withCapo in songs.js
       const place = { below: string < bassString, above: string > topString };
       const belowBass = Boolean(chord.slash) && string < bassString;
       const candidates = [];

@@ -5,7 +5,7 @@
 //   - Audio engine (microphone -> analysis frames for the views)
 //   - Shared UI pieces (chord diagram, chips, judging helpers)
 //   - Tabs
-//   - Tuner, Chord practice, Drills (metronome, one-minute), Strumming, Progress
+//   - Tuner, Chord practice, Drills (metronome, one-minute, songs), Strumming, Progress
 //   - Test harness (?test) and boot
 //
 // The audio engine produces one "frame" about every 40 ms and passes it to every
@@ -15,13 +15,14 @@
   'use strict';
 
   const Music = window.Music;
+  const Songs = window.Songs;
   const byId = id => document.getElementById(id);
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
   // Non-breaking space: an "empty" text line that still keeps its height in the layout.
   const NBSP = '\u00a0';
   // Shown in session recordings, so a replay knows which version judged them (keep in step
   // with VERSION in sw.js).
-  const APP_VERSION = 'v34';
+  const APP_VERSION = 'v35';
 
   // ===================================================================== storage
   // Everything is kept in one localStorage entry. The shape (field names) must stay
@@ -41,6 +42,8 @@
                   // (deadMask bit s set = string s did not ring; bit 0 = low E)
     metro: {},    // metronome bests: '<chords> @ <bpm>' -> {score, of, at}
     strum: {},    // strumming bests: '<pattern> @ <bpm>' -> {score (% on time), at}
+    songs: {},    // your songs: id -> {text (the song format of songs.js), at, bpm (practice tempo, if changed)}
+    songRuns: {}, // latest play-alongs per song: id -> [{at, bpm, part (section or null), clean, total, onTime, strums}]
     recent: [],   // latest sessions: [{at, text}], newest first
     played: {},   // minutes played per day: 'YYYY-MM-DD' -> minutes (a strum was heard in them)
     lastPlayedMinute: 0, // the last minute counted (minutes since 1970), so none counts twice
@@ -49,6 +52,7 @@
       metroSeq: ['G', 'C', 'D'], bpm: 60, beats: 4, rounds: 16,
       pairA: 'C', pairB: 'G', sens: 5, autoSens: true, showDetail: false,
       minuteMode: 'minute', pfcMinutes: 1, // one-minute changes screen: 'minute' or 'pfc'
+      songTimes: 1, // how often a song or section is played
       strumPattern: 'D-D-D-D-', strumBpm: 60, strumBars: 8,
       strumLatency: null, // last measured speaker + mic delay in seconds, from the count-in
                           // clicks or the timing check (null = never measured)
@@ -367,6 +371,7 @@
   function stopSessions() {
     Metro.stop(false);
     Minute.stop(false);
+    SongBook.stop();
     Strum.stop(false);
   }
 
@@ -838,6 +843,7 @@
     if (currentTab === 'drills' && name !== 'drills') {
       Metro.stop(false);
       Minute.stop(false);
+      SongBook.stop();
     }
     if (currentTab === 'strum' && name !== 'strum') Strum.stop(false);
     if (currentTab === 'chords' && name !== 'chords') Practice.finish();
@@ -1245,15 +1251,20 @@
 
   // ===================================================================== drills: shared
 
-  // Segment control: Metronome | One-minute changes.
+  // Segment control: Metronome | One-minute changes | Songs.
   function setSeg(which) {
     byId('segMetro').setAttribute('aria-selected', String(which === 'metro'));
     byId('segMinute').setAttribute('aria-selected', String(which === 'minute'));
+    byId('segSongs').setAttribute('aria-selected', String(which === 'songs'));
     byId('metroPanel').hidden = which !== 'metro';
     byId('minutePanel').hidden = which !== 'minute';
-    if (which === 'metro') Minute.stop(false);
-    else Metro.stop(false);
+    byId('songsPanel').hidden = which !== 'songs';
+    if (which !== 'metro') Metro.stop(false);
+    if (which !== 'minute') Minute.stop(false);
+    if (which === 'songs') SongBook.render();
+    else SongBook.stop();
   }
+  byId('segSongs').addEventListener('click', () => setSeg('songs'));
   byId('segMetro').addEventListener('click', () => setSeg('metro'));
   byId('segMinute').addEventListener('click', () => setSeg('minute'));
 
@@ -2271,9 +2282,567 @@
     return { stop, renderSetup, testRun: () => run }; // testRun: for the test harness only
   })();
 
+  // ===================================================================== songs
+  // Your own songs as chords per bar: list, import, text editor, and a play-along with the
+  // metronome that checks every chord and one down-strum per beat, like the metronome drill.
+  // The text format and all rules are in songs.js.
+  const SongBook = (() => {
+    const RUNS_KEPT = 50;          // play-alongs remembered per song
+    const STOP_MIN_CHORDS = 4;     // stopping after this many chords still shows a summary
+    const TIMES_CHOICES = [1, 2, 4, 8];
+    let run = null;                // the play-along in progress, or null
+    let openId = null;             // the song on screen
+    let editId = null;             // the song being edited (null = adding)
+    let part = null;               // what to play: a section name, or null for the whole song
+    let importSongs = [];          // new and changed songs of the file being imported
+    let lastRecorder = null;       // the finished play-along's session recording
+    const feedback = createTimingFeedback(byId('gFeedback'), byId('gMeter'));
+
+    const panel = which => showPanel({
+      list: 'gList', song: 'gSong', edit: 'gEdit', import: 'gImport', run: 'gRun', done: 'gDone',
+    }, which);
+    const element = (tag, className, text) => {
+      const el = document.createElement(tag);
+      if (className) el.className = className;
+      if (text != null) el.textContent = text;
+      return el;
+    };
+    const readSong = id => Songs.parseSongs(state.songs[id].text)[0];
+    const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+    const percent = (n, of) => Math.round(100 * n / Math.max(1, of));
+    const slotLabel = key => (key ? chordLabel(key) : '–');
+
+    // Adds the song, or replaces the text of the one with this id (its history stays).
+    function store(id, text) {
+      state.songs[id] = { ...state.songs[id], text: Songs.withId(text, id), at: Date.now() };
+    }
+
+    // ---- list
+    function renderList() {
+      const list = byId('gSongs');
+      list.innerHTML = '';
+      const songs = Object.keys(state.songs).map(readSong)
+        .sort((a, b) => a.title.localeCompare(b.title));
+      songs.forEach(song => {
+        const runs = state.songRuns[song.id] || [];
+        const button = element('button', 'song-row');
+        button.type = 'button';
+        const last = runs[runs.length - 1];
+        button.append(
+          element('span', 'song-title', song.title),
+          element('span', 'song-sub', [song.artist, `${song.bpm} BPM`, last ? `last: ${percent(last.clean, last.total)}% clean` : 'not played yet'].filter(Boolean).join(' · ')));
+        button.addEventListener('click', () => openSong(song.id));
+        list.appendChild(button);
+      });
+      byId('gEmpty').hidden = songs.length > 0;
+    }
+
+    function showList() {
+      openId = null;
+      renderList();
+      panel('list');
+    }
+
+    byId('gExamples').addEventListener('click', () => {
+      Songs.parseSongs(Songs.EXAMPLES).forEach(song => store(song.id, song.text));
+      save();
+      showList();
+    });
+
+    // ---- one song: its chords, what to play, tempo
+    function openSong(id) {
+      if (id !== openId) part = null;
+      openId = id;
+      byId('gDeleteConfirm').hidden = true;
+      renderSong();
+      panel('song');
+      window.scrollTo(0, 0);
+    }
+
+    const practiceBpm = song => state.songs[song.id].bpm || song.bpm;
+
+    // The section to play: { index, name }, or null for the whole song.
+    function chosenPart(song) {
+      return Songs.songParts(song).find(p => p.name === part) || null;
+    }
+
+    function slotsToPlay(song) {
+      const chosen = chosenPart(song);
+      return Songs.songSlots(song, { part: chosen ? chosen.index : null, times: state.prefs.songTimes });
+    }
+
+    // A bar as text: "G", "Am D", "G . . D".
+    function barText(bar) {
+      const even = bar.every(chord => chord.beats === bar[0].beats);
+      return bar.map(chord => slotLabel(chord.key) + (even ? '' : ' .'.repeat(chord.beats - 1))).join(' ');
+    }
+
+    function renderSong() {
+      const song = readSong(openId);
+      byId('gTitle').textContent = song.title;
+      byId('gArtist').textContent = song.artist;
+      byId('gArtist').hidden = !song.artist;
+      const facts = [`${song.time} time`, `song tempo ${song.bpm} BPM`];
+      if (song.pattern) facts.push(`strumming pattern ${Strum.patternLabel(song.pattern)}`);
+      byId('gFacts').textContent = facts.join(' · ');
+      byId('gCapo').hidden = !song.capo;
+      byId('gCapo').textContent = `Capo on fret ${song.capo}. The chord shapes are counted from the capo.`;
+
+      const sheet = byId('gSheet');
+      sheet.innerHTML = '';
+      const shown = new Set();
+      song.sections.forEach(section => {
+        const row = element('div', 'song-section');
+        row.appendChild(element('span', 'song-section-name', section.name + (section.repeat > 1 ? ` ×${section.repeat}` : '')));
+        if (shown.has(section.bars)) {
+          row.appendChild(element('span', 'fine', 'as before'));
+        } else {
+          const bars = element('div', 'song-bars');
+          section.bars.forEach(bar => bars.appendChild(element('span', 'song-bar', barText(bar))));
+          row.appendChild(bars);
+          shown.add(section.bars);
+        }
+        sheet.appendChild(row);
+      });
+
+      const parts = Songs.songParts(song);
+      if (!chosenPart(song)) part = null;
+      byId('gPartsBox').hidden = parts.length < 2;
+      const WHOLE = '';
+      chips(byId('gParts'), [WHOLE, ...parts.map(p => p.name)], name => name === (part || WHOLE), name => {
+        part = name || null;
+        renderSong();
+      }, name => name || 'Whole song');
+
+      byId('gBpm').textContent = practiceBpm(song);
+      byId('gTimes').value = String(state.prefs.songTimes);
+      const seconds = Songs.totalBeats(slotsToPlay(song)) * 60 / practiceBpm(song);
+      const last = lastRun(song.id, part);
+      byId('gLastLine').textContent = `Takes ${Songs.clockText(seconds)}.` + (last ? ` Last time: ${last.clean} of ${last.total} chords clean at ${last.bpm} BPM.` : '');
+    }
+
+    // The latest play-along of the same part of a song.
+    function lastRun(id, partName) {
+      return (state.songRuns[id] || []).filter(r => (r.part || null) === partName).pop() || null;
+    }
+
+    byId('gTimes').append(...TIMES_CHOICES.map(n => element('option', '', String(n))));
+    byId('gTimes').addEventListener('change', e => {
+      state.prefs.songTimes = +e.target.value;
+      save();
+      renderSong();
+    });
+    document.querySelectorAll('[data-gbpm]').forEach(button => button.addEventListener('click', () => {
+      state.songs[openId].bpm = clamp(practiceBpm(readSong(openId)) + +button.dataset.gbpm, Songs.MIN_BPM, Songs.MAX_BPM);
+      save();
+      renderSong();
+    }));
+    byId('gBack').addEventListener('click', showList);
+    byId('gDelete').addEventListener('click', () => { byId('gDeleteConfirm').hidden = false; });
+    byId('gDeleteNo').addEventListener('click', () => { byId('gDeleteConfirm').hidden = true; });
+    byId('gDeleteYes').addEventListener('click', () => {
+      delete state.songs[openId];
+      delete state.songRuns[openId];
+      save();
+      showList();
+    });
+
+    // ---- text editor (add or change a song)
+    function openEditor(id) {
+      editId = id;
+      byId('gEditTitle').textContent = id ? 'Edit song' : 'Add a song';
+      byId('gText').value = id ? state.songs[id].text : '';
+      checkText();
+      panel('edit');
+      window.scrollTo(0, 0);
+    }
+
+    // Reads the text and shows what's wrong with it, or what it holds. Returns the songs if
+    // they can be saved, else null.
+    function checkText() {
+      const songs = Songs.parseSongs(byId('gText').value);
+      const messages = songs.flatMap(song => song.errors.map(error => `Line ${error.line}: ${error.message}`));
+      if (editId && songs.length > 1) messages.push('There are two "title:" lines. Add the second song on its own.');
+      const box = byId('gCheck');
+      box.innerHTML = '';
+      const empty = !songs.length;
+      box.className = 'song-check' + (messages.length ? ' bad' : empty ? '' : ' good');
+      if (empty) box.appendChild(element('p', '', 'Type or paste a song.'));
+      messages.forEach(message => box.appendChild(element('p', '', message)));
+      if (!messages.length) {
+        songs.forEach(song => {
+          const bars = song.sections.reduce((sum, section) => sum + section.bars.length * section.repeat, 0);
+          const replaces = !editId && state.songs[song.id] ? ' Replaces the version you already have.' : '';
+          box.appendChild(element('p', '', `✓ ${song.title}: ${count(Songs.songParts(song).length, 'section')}, ${count(bars, 'bar')}.${replaces}`));
+        });
+      }
+      const ok = !messages.length && !empty;
+      byId('gSaveText').disabled = !ok;
+      return ok ? songs : null;
+    }
+
+    byId('gText').addEventListener('input', checkText);
+    byId('gAdd').addEventListener('click', () => openEditor(null));
+    byId('gEditOpen').addEventListener('click', () => openEditor(openId));
+    byId('gCancelText').addEventListener('click', () => (editId ? openSong(editId) : showList()));
+    byId('gSaveText').addEventListener('click', () => {
+      const songs = checkText();
+      if (!songs) return;
+      songs.forEach(song => store(editId || song.id, song.text));
+      save();
+      if (songs.length === 1) openSong(editId || songs[0].id);
+      else showList();
+    });
+
+    // ---- import a file
+    byId('gImportOpen').addEventListener('click', () => byId('gFile').click());
+    byId('gFile').addEventListener('change', async e => {
+      const file = e.target.files[0];
+      e.target.value = ''; // so the same file can be picked again
+      if (file) showImport(await file.text());
+    });
+
+    function showImport(text) {
+      if (Songs.readBackup(text, defaults())) {
+        toast('That is a backup of the whole app. Restore it under Progress → Settings.', 5000);
+        return;
+      }
+      const plan = Songs.planImport(state.songs, Songs.parseSongs(text));
+      importSongs = [...plan.added, ...plan.changed];
+      const box = byId('gImportPlan');
+      box.innerHTML = '';
+      const group = (heading, songs, className, describe = song => song.title) => {
+        if (!songs.length) return;
+        const section = element('div', 'import-group ' + className);
+        section.appendChild(element('div', 'stats-head', `${heading} (${songs.length})`));
+        songs.forEach(song => section.appendChild(element('p', '', describe(song))));
+        box.appendChild(section);
+      };
+      group('New', plan.added, 'good');
+      group('Changed: replaces your version', plan.changed, 'good');
+      group('Already up to date', plan.same, '');
+      group('Skipped: has mistakes', plan.broken, 'bad', song => `${song.title}, line ${song.errors[0].line}: ${song.errors[0].message}`);
+      if (!box.children.length) box.appendChild(element('p', '', 'No songs found in this file.'));
+      byId('gImportYes').hidden = !importSongs.length;
+      byId('gImportYes').textContent = `Import ${count(importSongs.length, 'song')}`;
+      byId('gImportNo').textContent = importSongs.length ? 'Cancel' : 'Back';
+      panel('import');
+      window.scrollTo(0, 0);
+    }
+    byId('gImportNo').addEventListener('click', showList);
+    byId('gImportYes').addEventListener('click', () => {
+      importSongs.forEach(song => store(song.id, song.text));
+      save();
+      toast(`${count(importSongs.length, 'song')} imported.`);
+      showList();
+    });
+
+    // ---- play-along
+    async function start() {
+      if (!(await startMic())) return;
+      if (run || currentTab !== 'drills' || byId('gSong').hidden) return; // started twice, or left meanwhile
+      const ctx = Engine.ctx;
+      const song = readSong(openId);
+      const slots = slotsToPlay(song);
+      const bpm = practiceBpm(song);
+      const beatDur = 60 / bpm;
+      const countIn = song.beats === 3 ? 6 : 4; // whole bars, and enough clicks to measure the delay
+      const chords = {}; // key -> the chord as the judge should hear it (capo)
+      slots.forEach(({ key }) => { if (key) chords[key] = Songs.withCapo(Music.CHORD_BY_KEY[key], song.capo); });
+      run = {
+        song, slots, bpm, beatDur, countIn, chords,
+        part,
+        beats: song.beats,
+        totalBeats: Songs.totalBeats(slots),
+        t0: ctx.currentTime + 0.35,        // AudioContext time of the first count-in click
+        nextBeat: 0,                       // next beat to schedule a click for
+        results: slots.map(() => null),    // per slot: null (open, or a rest), true, false
+        judge: strumJudge((chord, result, extra) => { if (run && run.recorder) run.recorder.strum(chord, result, extra); }),
+        judgeSlot: -1,
+        shown: null,                       // slot on screen
+        shownSection: null,                // first slot of the section on screen
+        boxes: {},                         // slot -> its result box
+        soundDelay: soundDelay(),          // measured again from the count-in clicks
+        recorder: state.prefs.showDetail ? createSessionRecorder(600) : null,
+        expects: Songs.expectedStrums(slots),
+        detector: Music.createOnsetDetector(ctx.sampleRate, { refractory: Music.strumRefractory(beatDur) }),
+        clicks: clickListener(ctx.sampleRate, beatDur),
+        onsets: [],
+        weak: [],
+        timing: null,
+        shownMisses: 0,
+      };
+      run.start = run.t0 + countIn * beatDur;
+      for (let b = 0; b < countIn; b++) run.clicks.add(run.t0 + b * beatDur, b % run.beats === 0);
+      judgeTiming(ctx.currentTime);
+      feedback.reset(beatDur, Music.drillOnTimeWindow(beatDur));
+      Engine.samplesUntil = 0; // start the sample stream afresh
+      Engine.wantSamples = true;
+
+      byId('gBeatDots').innerHTML = '';
+      for (let i = 0; i < run.beats; i++) byId('gBeatDots').appendChild(element('div', 'beat' + (i === 0 ? ' first' : '')));
+      byId('gRunPattern').hidden = !song.pattern;
+      byId('gRunPattern').textContent = song.pattern ? `Song pattern: ${Strum.patternLabel(song.pattern)} (strum once per beat here)` : '';
+      byId('gRunCapo').hidden = !song.capo;
+      byId('gRunCapo').textContent = `Capo on fret ${song.capo}`;
+      run.timer = setInterval(schedule, 25);
+      schedule();
+      panel('run');
+      window.scrollTo(0, 0);
+      run.raf = requestAnimationFrame(draw);
+    }
+
+    // Schedules clicks slightly ahead, so timers never make them late.
+    function schedule() {
+      while (run && run.nextBeat < run.countIn + run.totalBeats && run.t0 + run.nextBeat * run.beatDur < Engine.ctx.currentTime + 0.12) {
+        metronomeClick(run.t0 + run.nextBeat * run.beatDur, run.nextBeat % run.beats === 0);
+        run.nextBeat++;
+      }
+    }
+
+    // The slot whose sound is being analysed at `time` (allowing for sound delay and analysis).
+    const slotOfSound = time => Songs.slotAt(run.slots, (time - run.soundDelay - LAG - run.start) / run.beatDur);
+
+    function draw() {
+      if (!run) return;
+      const now = Engine.ctx.currentTime;
+      const beat = (heardTime(run.soundDelay) - run.start) / run.beatDur; // follows the clicks you hear
+      const slot = Math.min(Songs.slotAt(run.slots, beat), run.slots.length - 1);
+      if (slot !== run.shown) {
+        run.shown = slot;
+        showSlot(slot);
+      }
+      if (beat < 0) byId('gPlace').textContent = `Get ready… ${clamp(Math.ceil(-beat), 1, run.countIn)}`;
+      // During the count-in the beats count up to whole bars, so the same formula fits.
+      const beatInBar = Math.floor(Math.max(0, beat + run.countIn)) % run.beats;
+      [...byId('gBeatDots').children].forEach((dot, i) => dot.classList.toggle('on', i === beatInBar));
+
+      judgeTiming(now);
+      if (run.timing.misses > run.shownMisses) feedback.show('miss', null);
+      run.shownMisses = run.timing.misses;
+      feedback.meter(run.timing.judged);
+
+      // Chords whose time is over without a clean strum.
+      const over = Math.max(0, slotOfSound(now));
+      for (let s = 0; s < over; s++) {
+        if (run.results[s] === null && run.slots[s].key) setResult(s, false);
+      }
+      if (over >= run.slots.length) {
+        finish();
+        return;
+      }
+      run.raf = requestAnimationFrame(draw);
+    }
+
+    // The current chord, the next one, and the section's chords with their results.
+    // slot -1 = count-in (shows the first chord).
+    function showSlot(slot) {
+      const index = Math.max(0, slot);
+      const current = run.slots[index];
+      if (slot >= 0) byId('gPlace').textContent = `${current.section} · bar ${current.bar} of ${current.bars}`;
+      byId('gNow').textContent = current.key ? chordName(current.key) : 'Rest';
+      byId('gNowDia').innerHTML = current.key ? diagram(Music.CHORD_BY_KEY[current.key]) : '';
+
+      const next = Songs.nextChange(run.slots, index, run.beats);
+      byId('gNextLabel').textContent = next && next.bars > 1 ? `Next, in ${next.bars} bars` : 'Next';
+      if (!next) byId('gNext').textContent = 'End';
+      else byId('gNext').textContent = next.slot.key ? chordName(next.slot.key) : 'Rest';
+      byId('gNextDia').innerHTML = next && next.slot.key ? diagram(Music.CHORD_BY_KEY[next.slot.key]) : '';
+
+      // The section's row of chords, drawn when a section starts.
+      const startsSection = s => run.slots[s].bar === 1 && run.slots[s].start % run.beats === 0;
+      let first = index;
+      while (!startsSection(first)) first--;
+      if (first !== run.shownSection) {
+        run.shownSection = first;
+        byId('gResults').innerHTML = '';
+        run.boxes = {};
+        for (let s = first; s < run.slots.length && (s === first || !startsSection(s)); s++) {
+          run.boxes[s] = element('div', 'res', slotLabel(run.slots[s].key));
+          byId('gResults').appendChild(run.boxes[s]);
+          if (run.results[s] !== null) setResult(s, run.results[s]);
+        }
+      }
+      Object.entries(run.boxes).forEach(([s, box]) => box.classList.toggle('cur', +s === slot));
+    }
+
+    function setResult(slot, ok) {
+      run.results[slot] = ok;
+      if (run.boxes[slot]) run.boxes[slot].classList.add(ok ? 'ok' : 'miss');
+    }
+
+    function onFrame(frame) {
+      if (!run || currentTab !== 'drills') return;
+      if (frame.samples) hearStrums(frame.samples);
+      if (run.recorder) run.recorder.add(frame.samples);
+      const slot = slotOfSound(frame.time);
+      if (slot < 0 || slot >= run.slots.length || run.results[slot] !== null || !run.slots[slot].key) return;
+      const { key } = run.slots[slot];
+      if (slot !== run.judgeSlot) {
+        run.judgeSlot = slot;
+        run.judge.reset();
+        if (run.recorder) run.recorder.event('chord', { key, slot });
+      }
+      const result = run.judge.feed(frame, run.chords[key]);
+      if (result && result.clean) {
+        if (run.recorder) run.recorder.event('clean', { key, slot });
+        setResult(slot, true);
+        run.judge.reset();
+        state.clean++;
+        save();
+        markDay();
+      }
+    }
+    Engine.listeners.add(onFrame);
+
+    // New mic samples: the count-in clicks (for the sound delay) and the strums in them.
+    function hearStrums({ data, endTime }) {
+      const delay = run.clicks.feed(data, endTime);
+      if (delay != null) {
+        run.soundDelay = delay;
+        state.prefs.strumLatency = delay;
+        save();
+        judgeTiming(Engine.ctx.currentTime);
+      }
+      run.detector.process(data).forEach(onset => {
+        run.onsets.push(endTime - (run.detector.samplesFed - onset.sample) / Engine.ctx.sampleRate);
+        run.weak.push(onset.weak);
+        const judgedBefore = run.timing.judged.length;
+        judgeTiming(Engine.ctx.currentTime);
+        const last = run.timing.judged[run.timing.judged.length - 1];
+        // Strumming on through a rest or between the beats isn't a mistake here.
+        if (last && run.timing.judged.length > judgedBefore && last.result !== 'extra') feedback.show(last.result, last.offset);
+      });
+    }
+
+    function judgeTiming(now) {
+      run.timing = Music.judgeStrums({
+        onsets: run.onsets, weak: run.weak, expects: run.expects,
+        start: run.start, eighth: run.beatDur, latency: run.soundDelay, now,
+        onTime: Music.drillOnTimeWindow(run.beatDur),
+      });
+    }
+
+    // ---- results. stopped: the player ended it early; only the part played counts, and it
+    // isn't kept for comparison.
+    function finish(stopped = false) {
+      const over = clamp(slotOfSound(Engine.ctx.currentTime), 0, run.slots.length);
+      judgeTiming(stopped ? Engine.ctx.currentTime : Infinity);
+      const finished = run;
+      halt();
+      const { song, bpm } = finished;
+      const slots = finished.slots.slice(0, over);
+      const summary = Songs.songSummary({ slots, results: finished.results, strums: finished.timing.slots });
+      const previous = lastRun(song.id, finished.part);
+      if (!stopped) {
+        const runs = state.songRuns[song.id] || (state.songRuns[song.id] = []);
+        runs.push({ at: Date.now(), bpm, part: finished.part, clean: summary.clean, total: summary.total, onTime: summary.onTime, strums: summary.strums });
+        runs.splice(0, runs.length - RUNS_KEPT);
+        addRecent(`${song.title}${finished.part ? ` (${finished.part})` : ''} @ ${bpm} BPM: ${percent(summary.clean, summary.total)}% clean, ${percent(summary.onTime, summary.strums)}% on time`);
+      }
+      save();
+      renderDone(summary, finished, previous, stopped);
+      lastRecorder = finished.recorder ? { recorder: finished.recorder, finished } : null;
+      byId('gSave').hidden = !lastRecorder;
+      panel('done');
+      window.scrollTo(0, 0);
+    }
+
+    function renderDone(summary, { song, bpm, part: played, results, slots }, previous, stopped) {
+      byId('gDoneTitle').textContent = `${song.title}${played ? `: ${played}` : ''}${stopped ? ' (stopped early)' : ''}`;
+      byId('gScore').textContent = percent(summary.clean, summary.total);
+      byId('gDoneLine').textContent = `${summary.clean} of ${summary.total} chords clean at ${bpm} BPM.`;
+      byId('gTimingLine').textContent = summary.heard
+        ? `${summary.onTime} of ${summary.strums} strums on time (${percent(summary.onTime, summary.strums)}%).`
+        : 'No strums were heard on the beats. Strum a little firmer, and keep the phone close to the guitar.';
+      const now = percent(summary.clean, summary.total);
+      const before = previous && percent(previous.clean, previous.total);
+      let compare = '';
+      if (previous && !stopped) {
+        compare = `Last time: ${before}% clean at ${previous.bpm} BPM. `;
+        if (now > before) compare += 'Better this time!';
+        else if (now === before) compare += bpm > previous.bpm ? 'The same, but faster!' : 'The same as last time.';
+        else compare += bpm > previous.bpm ? 'You played faster this time.' : 'A bit less this time.';
+      }
+      byId('gCompare').textContent = compare;
+      byId('gCompare').hidden = !compare;
+
+      const sections = byId('gSections');
+      sections.innerHTML = '';
+      if (summary.sections.length > 1) {
+        sections.appendChild(element('div', 'stats-head', 'Per section'));
+        summary.sections.forEach(section => {
+          const row = element('div', 'stat-row');
+          const bar = element('span', 'stat-bar');
+          const fill = element('span', 'stat-fill');
+          fill.style.width = percent(section.clean, section.total) + '%';
+          bar.appendChild(fill);
+          row.append(element('span', 'stat-chord', section.name), bar, element('span', 'stat-text', `${section.clean} of ${section.total} clean`));
+          sections.appendChild(row);
+        });
+        if (summary.weakest) sections.appendChild(element('p', 'fine stat-tip', `Your weakest section: ${summary.weakest.name}. Play it on its own a few times.`));
+      }
+
+      byId('gTips').innerHTML = '';
+      summary.tips.forEach(tip => {
+        const item = element('li');
+        item.append(element('p', '', tip.text), element('p', 'coach-tip', tip.tip));
+        byId('gTips').appendChild(item);
+      });
+
+      const perChord = {}; // key -> {key, ok, total}
+      slots.forEach((slot, i) => {
+        if (!slot.key || results[i] === null) return;
+        const entry = perChord[slot.key] || (perChord[slot.key] = { key: slot.key, ok: 0, total: 0 });
+        entry.total++;
+        if (results[i]) entry.ok++;
+      });
+      renderChordStats(byId('gStats'), Object.values(perChord).map(p => ({ ...p, note: `${p.ok} of ${p.total} clean` })));
+    }
+
+    // Ends the play-along: timers off, nothing saved, screens unchanged.
+    function halt() {
+      if (!run) return;
+      clearInterval(run.timer);
+      cancelAnimationFrame(run.raf);
+      Engine.wantSamples = false;
+      run = null;
+    }
+
+    // Stops without a summary (tab change, page hidden): back to the song if it was running.
+    function stop() {
+      const wasRunning = !byId('gRun').hidden;
+      halt();
+      if (wasRunning) openSong(openId);
+    }
+
+    byId('gStart').addEventListener('click', start);
+    byId('gStop').addEventListener('click', () => {
+      if (!run) return;
+      const played = run.results.filter(result => result !== null).length;
+      if (played >= STOP_MIN_CHORDS && slotOfSound(Engine.ctx.currentTime) >= STOP_MIN_CHORDS) finish(true);
+      else stop();
+    });
+    byId('gAgain').addEventListener('click', () => openSong(openId));
+    byId('gToList').addEventListener('click', showList);
+    byId('gSave').addEventListener('click', () => {
+      if (!lastRecorder) return;
+      const { recorder, finished } = lastRecorder;
+      recorder.save('song', Object.keys(finished.chords), { mode: 'song', song: finished.song.id, bpm: finished.bpm, capo: finished.song.capo, order: finished.slots.map(s => s.key), results: finished.results });
+    });
+
+    // Tab shown: refresh the screen that lists saved numbers.
+    function render() {
+      if (!byId('gList').hidden) renderList();
+      else if (!byId('gSong').hidden) renderSong();
+    }
+    return { stop, render, showImport, testRun: () => run }; // showImport, testRun: for the test harness
+  })();
+
   tabHandlers.drills = () => {
     Metro.renderSetup();
     Minute.renderSetup();
+    SongBook.render();
   };
 
   // ===================================================================== strumming
@@ -3117,13 +3686,45 @@
     byId('pSave').hidden = !e.target.checked;
   });
 
-  // ---- reset progress (keeps the settings)
+  // ---- backup: everything the app saved, as one file
+  byId('sBackup').addEventListener('click', () => {
+    downloadBlob(`fretwise-backup-${fileStamp()}.json`, new Blob([Songs.makeBackup(state)], { type: 'application/json' }));
+  });
+  let backupToRestore = null;
+  byId('sRestore').addEventListener('click', () => byId('sRestoreFile').click());
+  byId('sRestoreFile').addEventListener('change', async e => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (file) offerRestore(await file.text());
+  });
+  function offerRestore(text) {
+    backupToRestore = Songs.readBackup(text, defaults());
+    byId('sRestoreConfirm').hidden = !backupToRestore;
+    if (!backupToRestore) {
+      toast('This is not a Fretwise backup. Songs are imported under Drills → Songs.', 5000);
+      return;
+    }
+    const { at, state: saved } = backupToRestore;
+    const made = isNaN(new Date(at)) ? '' : ` from ${new Date(at).toLocaleDateString()}`;
+    byId('sRestoreText').textContent = `Replace everything on this phone with the backup${made} (${saved.days.length} practice days, ${Object.keys(saved.songs).length} songs)? What you have now is lost.`;
+  }
+  byId('sRestoreNo').addEventListener('click', () => { byId('sRestoreConfirm').hidden = true; });
+  byId('sRestoreYes').addEventListener('click', () => {
+    const strumLatency = state.prefs.strumLatency; // belongs to this phone, not to the backup
+    state = backupToRestore.state;
+    state.prefs.strumLatency = strumLatency;
+    save();
+    location.reload(); // every screen starts afresh with the restored data
+  });
+
+  // ---- reset progress (keeps the settings and the songs)
   byId('sReset').addEventListener('click', () => { byId('sResetConfirm').hidden = false; });
   byId('sResetNo').addEventListener('click', () => { byId('sResetConfirm').hidden = true; });
   byId('sResetYes').addEventListener('click', () => {
-    const prefs = state.prefs;
+    const { prefs, songs } = state;
     state = defaults();
     state.prefs = prefs;
+    state.songs = songs;
     save();
     byId('sResetConfirm').hidden = true;
     tabHandlers.progress();
@@ -3142,6 +3743,8 @@
       Strum,
       Metro,
       Minute,
+      SongBook,
+      offerRestore,
       diagram,
       S: state,
       start: () => Engine.start(true),

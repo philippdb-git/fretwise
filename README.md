@@ -1,7 +1,7 @@
 # Fretwise
 
 A small guitar practice web app for beginners: tuner, chord practice, chord-change drills
-(metronome-paced and one-minute changes) and strumming practice. It runs in Chrome on Android and keeps progress in
+(metronome-paced and one-minute changes), playing along to your own songs, and strumming practice. It runs in Chrome on Android and keeps progress in
 the phone's browser storage. There's no account and nothing is sent anywhere.
 
 ## Files
@@ -10,6 +10,8 @@ the phone's browser storage. There's no account and nothing is sent anywhere.
 |---|---|
 | `index.html`, `app.css`, `app.js` | The app |
 | `music.js` | Chord shapes, pitch detection (YIN), chord matching (chroma) and strum onsets |
+| `songs.js` | Songs: text format, import, playing order, summary, backup |
+| `tools/songs.js` | Checks the songs in `songs/` (not in git) and bundles them for the phone: `node tools/songs.js` |
 | `sw.js`, `manifest.webmanifest`, `icon*` | Offline cache and "Add to Home screen" support |
 | `test/detect.test.js` | Synthetic detection tests: `node test/detect.test.js` |
 | `tools/record_takes.py` | Guided recording of real guitar takes into `recordings/` (not in git) |
@@ -57,5 +59,31 @@ With USB debugging on: `adb reverse tcp:8000 tcp:8000`, then open `http://localh
   strum. With headphones the mic can't hear the clicks: use the timing check (strum on 8 clicks) instead.
 - Metronome drills play your chosen chords in a new random order every time (never the same chord twice in a row).
 
+## Songs
+Songs are chords per bar in a small text format. On the computer, keep one `.txt` per song in `songs/`
+(not in git: the repository is public and most songs are copyrighted), then run `node tools/songs.js`.
+It reports mistakes with file and line, and writes `songs/fretwise-songs.txt`. Get that file onto the
+phone and open it with Drills → Songs → Import songs. Importing again replaces songs with the same `id`
+and keeps their results. Songs can also be typed in or changed in the app.
+
+```
+title: My song
+artist: Me
+id: my-song            (optional; default: the file name, or title and artist)
+bpm: 90                (default 80)
+time: 3/4              (4/4 or 3/4, default 4/4)
+capo: 2                (optional)
+pattern: D-DU-UDU      (optional, only shown: D down, U up, - no strum, one per eighth note)
+
+[Verse] x2
+| G | D | Em | C |     one chord per bar
+[Chorus]
+| Am D | G . . C |     two chords share the bar; a dot holds the chord one more beat
+| NC | % | G | x2      no chord; same bar again; the whole line twice
+[Verse]                no bars: the earlier section again
+```
+(The remarks in brackets are only explanations; comments in a song file go on their own line, starting with `#`.)
+Chords are the keys in `music.js`, for example `G`, `G-big`, `G5-rock`, `F` (mini F), `F-barre`, `G/B`.
+
 ## Updating
-After changing files, bump `VERSION` in `sw.js` so installed copies fetch the new version.
+After changing files, bump `VERSION` in `sw.js` (and `APP_VERSION` in `app.js`) so installed copies fetch the new version.

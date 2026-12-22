@@ -73,9 +73,10 @@
 
   <!-- DRILLS -->
   <section id="view-drills" class="view" data-view="drills" hidden>
-    <div class="seg" role="tablist">
+    <div class="seg three" role="tablist">
       <button type="button" role="tab" id="segMetro" aria-selected="true">Metronome</button>
       <button type="button" role="tab" id="segMinute" aria-selected="false">One-minute changes</button>
+      <button type="button" role="tab" id="segSongs" aria-selected="false">Songs</button>
     </div>
 
     <!-- Metronome drill -->
@@ -190,6 +191,117 @@
         <div class="chord-stats" id="oStats"></div>
         <button class="btn primary wide" id="oAgain" type="button">Again</button>
         <button class="btn ghost wide" id="oSave" type="button" hidden>Save recording</button>
+      </div>
+    </div>
+
+    <!-- Songs -->
+    <div id="songsPanel" hidden>
+      <div id="gList" class="card setup">
+        <div id="gEmpty">
+          <p>No songs yet. Import a songs file, type one in, or start with two short examples.</p>
+          <button class="btn ghost wide" id="gExamples" type="button">Add the examples</button>
+        </div>
+        <div class="song-list" id="gSongs"></div>
+        <button class="btn primary wide" id="gImportOpen" type="button">Import songs</button>
+        <button class="btn ghost wide" id="gAdd" type="button">Type or paste a song</button>
+        <input type="file" id="gFile" accept=".txt,.json,text/plain,application/json" hidden>
+      </div>
+
+      <div id="gSong" class="card setup" hidden>
+        <div class="run-head"><button class="btn ghost small" id="gBack" type="button">‹ Songs</button><button class="btn ghost small" id="gEditOpen" type="button">Edit</button></div>
+        <div>
+          <h2 id="gTitle"></h2>
+          <p class="fine" id="gArtist"></p>
+        </div>
+        <p class="fine" id="gFacts"></p>
+        <p class="song-capo" id="gCapo" hidden></p>
+        <div class="song-sheet" id="gSheet"></div>
+        <div id="gPartsBox">
+          <span class="lbl">Play</span>
+          <div class="chips" id="gParts"></div>
+        </div>
+        <div class="controls">
+          <div class="stepper">
+            <span class="lbl">Tempo</span>
+            <button type="button" class="step" data-gbpm="-5" aria-label="Slower">−</button>
+            <output id="gBpm">80</output><span class="unit">BPM</span>
+            <button type="button" class="step" data-gbpm="5" aria-label="Faster">+</button>
+          </div>
+          <div class="stepper">
+            <span class="lbl">Times in a row</span>
+            <select id="gTimes"></select>
+          </div>
+        </div>
+        <button class="btn primary wide" id="gStart" type="button">Play along</button>
+        <p class="fine">Strum once down on every click. The app checks your timing and every chord.</p>
+        <p class="fine" id="gLastLine"></p>
+        <button class="link-btn song-delete" id="gDelete" type="button">Delete this song</button>
+        <div id="gDeleteConfirm" class="confirm" hidden>
+          <span>Delete this song and its results?</span>
+          <button class="btn danger small" id="gDeleteYes" type="button">Delete</button>
+          <button class="btn ghost small" id="gDeleteNo" type="button">Keep</button>
+        </div>
+      </div>
+
+      <div id="gEdit" class="card setup" hidden>
+        <h2 id="gEditTitle">Add a song</h2>
+        <textarea id="gText" rows="14" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Song text"
+          placeholder="title: My song&#10;bpm: 80&#10;&#10;[Verse] x2&#10;| G | D | Em | C |&#10;[Chorus]&#10;| C | G | Am D | G |"></textarea>
+        <div class="song-check" id="gCheck" aria-live="polite"></div>
+        <button class="btn primary wide" id="gSaveText" type="button">Save</button>
+        <button class="btn ghost wide" id="gCancelText" type="button">Cancel</button>
+        <details class="chord-group">
+          <summary>How to write a song</summary>
+          <div class="song-help">
+            <p><code>| G | D |</code> One chord per bar.</p>
+            <p><code>| Am D |</code> Two chords share the bar.</p>
+            <p><code>| G . . D |</code> A dot holds the chord for one more beat.</p>
+            <p><code>| NC |</code> A bar without a chord. <code>| % |</code> repeats the bar before.</p>
+            <p><code>[Verse] x2</code> A section, played twice. <code>[Verse]</code> again later without bars repeats it.</p>
+            <p><code>time: 3/4</code>, <code>capo: 2</code>, <code>artist:</code> and <code>pattern: D-DU-UDU</code> are optional.</p>
+            <p>Special grips: <code>G-big</code>, <code>G-weak</code>, <code>G5-rock</code>, <code>F-barre</code> (<code>F</code> is the mini F).</p>
+          </div>
+        </details>
+      </div>
+
+      <div id="gImport" class="card setup" hidden>
+        <h2>Import songs</h2>
+        <div class="import-plan" id="gImportPlan"></div>
+        <button class="btn primary wide" id="gImportYes" type="button">Import</button>
+        <button class="btn ghost wide" id="gImportNo" type="button">Cancel</button>
+      </div>
+
+      <div id="gRun" class="card run" hidden>
+        <div class="run-head"><span id="gPlace">Get ready…</span><button class="btn ghost small" id="gStop" type="button">Stop</button></div>
+        <p class="song-capo" id="gRunCapo" hidden></p>
+        <div class="run-chords song-chords">
+          <div class="now"><div class="eyebrow">Now</div><div class="chord-name" id="gNow">–</div><div class="diagram" id="gNowDia"></div></div>
+          <div class="next"><div class="eyebrow" id="gNextLabel">Next</div><div class="chord-name" id="gNext">–</div><div class="diagram small" id="gNextDia"></div></div>
+        </div>
+        <div class="beats" id="gBeatDots"></div>
+        <div class="results" id="gResults"></div>
+        <div class="sg-feedback" id="gFeedback" aria-live="polite">&nbsp;</div>
+        <div class="timing-meter" id="gMeter" aria-hidden="true">
+          <div class="tm-zone"></div><div class="tm-centre"></div>
+          <span class="tm-label early">early</span><span class="tm-label late">late</span>
+        </div>
+        <p class="fine" id="gRunPattern" hidden></p>
+      </div>
+
+      <div id="gDone" class="card done" hidden>
+        <div class="eyebrow" id="gDoneTitle"></div>
+        <div class="big-stat"><span id="gScore">0</span><small>% of chords clean</small></div>
+        <p class="fine" id="gDoneLine"></p>
+        <div class="coach">
+          <p class="timing-line" id="gTimingLine"></p>
+          <p class="fine" id="gCompare"></p>
+          <ul class="coach-list" id="gTips"></ul>
+        </div>
+        <div class="chord-stats" id="gSections"></div>
+        <div class="chord-stats" id="gStats"></div>
+        <button class="btn primary wide" id="gAgain" type="button">Again</button>
+        <button class="btn ghost wide" id="gToList" type="button">All songs</button>
+        <button class="btn ghost wide" id="gSave" type="button" hidden>Save recording</button>
       </div>
     </div>
   </section>
@@ -323,9 +435,21 @@
       <p class="fine">Raise it if strums aren't picked up. Lower it if the app reacts to talking or background noise.</p>
       <label class="toggle"><input type="checkbox" id="sDetail"> Show detection details</label>
       <p class="fine">Shows what the app hears under the chord in Chord practice. Useful when a chord isn't recognized. It also records what the mic hears, so a session where chords weren't recognized can be saved and checked: "Save recording" in Chord practice (the last 5 minutes) and on the results screens of the drills and Strumming.</p>
+      <h3>Backup</h3>
+      <p class="fine">Everything is stored only on this phone. A backup file holds your progress, settings and songs.</p>
+      <div class="row start">
+        <button class="btn small" id="sBackup" type="button">Save backup</button>
+        <button class="btn ghost small" id="sRestore" type="button">Restore backup</button>
+      </div>
+      <input type="file" id="sRestoreFile" accept=".json,application/json" hidden>
+      <div id="sRestoreConfirm" class="confirm" hidden>
+        <span id="sRestoreText"></span>
+        <button class="btn danger small" id="sRestoreYes" type="button">Replace</button>
+        <button class="btn ghost small" id="sRestoreNo" type="button">Keep mine</button>
+      </div>
       <button class="btn ghost small" id="sReset" type="button">Reset progress</button>
       <div id="sResetConfirm" class="confirm" hidden>
-        <span>Delete all saved scores and streaks?</span>
+        <span>Delete all saved scores and streaks? Your songs stay.</span>
         <button class="btn danger small" id="sResetYes" type="button">Delete</button>
         <button class="btn ghost small" id="sResetNo" type="button">Keep</button>
       </div>
@@ -344,6 +468,7 @@
 <div id="toast" class="toast" role="status" hidden></div>
 
 <script src="music.js"></script>
+<script src="songs.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
