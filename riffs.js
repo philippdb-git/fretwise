@@ -240,6 +240,17 @@
   const RISE_BELOW_PEAK_DB = 20; // and it can't be quieter than this against the recent loudest sound
   const RING_CHECK_S = 0.35;    // a note as loud this long ago was ringing already
   const RING_GROWTH = 1.5;      // and its level may wobble up to this factor while it rings
+  // The same note again: was it a pick, or a noise (a finger, a knock) while the note rings on?
+  // Any of these signs makes it a pick (measured on real repeats and noises in the recordings):
+  const REPEAT_GAIN_DB = 5;     // the note got this much louder
+  const REPEAT_FULL_DB = 1.5;   // it is about as loud as at its last pick (at most this below)
+  const REPEAT_FRESH_DB = 12;   // it is at most this below its last pick, and either ...
+  const REPEAT_CLICK_DB = 8;    // ... the pick clicked: the high frequencies jumped this much, or
+  const REPEAT_GAP_DB = 10;     // ... the pick stopped the string: a short gap this deep before it
+  const GAP_WINDOW_S = 0.05;
+  const QUICK_REPEAT_S = 0.3;   // this soon after the last pick, any attack counts: noises come later
+  const QUICK_WINDOW_S = 0.1;   // sound needed after an attack to look for them
+  const CLICK_BLOCK_S = 0.005;
   const RISE_WRONG = 0.5;       // a wrong note must have risen at least this much
   const NEW_ATTACK_S = 0.12;    // a repeated note needs an attack at least this long after the last
 
@@ -260,6 +271,12 @@
     const slow = new Float32Array(Math.ceil(slowRate));
     let slowFilled = 0, slowSum = 0;
     let picked = null;         // { attack, share: note -> how much it rose (1 = most) }
+    // The last second of high-frequency loudness (dB per CLICK_BLOCK_S), for clickAt.
+    const clickBlock = Math.round(CLICK_BLOCK_S * sampleRate);
+    const clicks = new Float32Array(Math.ceil(1 / CLICK_BLOCK_S)).fill(-120);
+    let clickSum = 0, lastSample = 0;
+    let strength = null;       // of the last right note's pick: { at, db (null until measured) }
+    let repick = -Infinity;    // the latest attack known to have picked the same note again
     const hop = new Float32Array(HOP);
     let inHop = 0;
     let readings = [];         // the latest pitches (MIDI, or null), newest last
@@ -277,9 +294,11 @@
     const samePitchClass = (a, b) => (a - b) % 12 === 0;
 
     const riseLength = Math.round(RISE_WINDOW_S * slowRate);
-    const riseTaper = Float32Array.from({ length: riseLength }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / riseLength));
-    // The riseLength samples of slow from `start` on, tapered.
-    const slowWindow = start => riseTaper.map((taper, i) => taper * slow[(start + i) % slow.length]);
+    const taper = length => Float32Array.from({ length }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / length));
+    const riseTaper = taper(riseLength), quickTaper = taper(Math.round(QUICK_WINDOW_S * slowRate));
+    const gapTaper = taper(Math.round(GAP_WINDOW_S * slowRate));
+    // The samples of slow from `start` on, tapered (riseLength of them, unless told otherwise).
+    const slowWindow = (start, shape = riseTaper) => shape.map((weight, i) => weight * slow[(start + i) % slow.length]);
     // Amplitude of `freq` in such a window (Goertzel: one multiplication per sample, so checking
     // every note after a pick stays quick on a phone).
     function toneLevel(samples, freq) {
@@ -294,23 +313,63 @@
     }
     const HARMONICS = Array.from({ length: RISE_HARMONICS }, (_, i) => i + 1);
 
+    // Loudness of a note (its first harmonics) in such a window.
+    const loudnessOf = (samples, midi) => HARMONICS.reduce((sum, h) => sum + toneLevel(samples, Music.midiToFreq(midi) * h), 0);
+    const toDb = amplitude => 20 * Math.log10(amplitude + 1e-6);
+    // The windows just before and just after an attack.
+    const windowBefore = at => slowWindow(Math.max(0, Math.round((at - RISE_BEFORE_S) * slowRate) - riseLength));
+    const windowAfter = at => slowWindow(Math.round((at + RISE_AFTER_S) * slowRate));
+    const heardAfter = (time, at) => time >= at + RISE_AFTER_S + RISE_WINDOW_S; // windowAfter is complete
+
+    // How far the high frequencies jump at an attack (dB): a pick clicks, a fingertip hardly does.
+    function clickAt(at) {
+      const level = seconds => clicks[Math.max(0, Math.floor((at + seconds) / CLICK_BLOCK_S)) % clicks.length];
+      let peak = -120, before = 0, count = 0;
+      for (let t = -0.02; t < 0.04; t += CLICK_BLOCK_S) peak = Math.max(peak, level(t));
+      for (let t = -0.12; t < -0.03; t += CLICK_BLOCK_S) {
+        before += level(t);
+        count++;
+      }
+      return peak - before / count;
+    }
+
+    // How far a ringing note drops for a moment around an attack (dB below `level`).
+    function gapAt(at, midi, level) {
+      let lowest = level;
+      for (let t = -0.12; t < 0.035; t += 0.01) {
+        const start = Math.max(0, Math.round((at + t) * slowRate));
+        lowest = Math.min(lowest, toDb(loudnessOf(slowWindow(start, gapTaper), midi)));
+      }
+      return level - lowest;
+    }
+
+    // Whether the latest attack picked the note that was ringing already.
+    function pickedAgain(midi, time) {
+      if (attack < usedAttack + QUICK_REPEAT_S) return true;
+      if (time < attack + QUICK_WINDOW_S || time > attack + 0.5) return false;
+      const now = toDb(loudnessOf(slowWindow(slowFilled - quickTaper.length, quickTaper), midi));
+      const fresh = strength && strength.db != null ? now - strength.db : 0; // against its last pick
+      if (fresh >= -REPEAT_FRESH_DB && clickAt(attack) >= REPEAT_CLICK_DB) return true;
+      const before = toDb(loudnessOf(windowBefore(attack), midi));
+      if (fresh >= -REPEAT_FRESH_DB && gapAt(attack, midi, Math.min(before, now)) >= REPEAT_GAP_DB) return true;
+      if (!heardAfter(time, attack)) return false;
+      const after = toDb(loudnessOf(windowAfter(attack), midi));
+      return after >= before + REPEAT_GAIN_DB || (strength && strength.db != null && after >= strength.db - REPEAT_FULL_DB);
+    }
+
     // Whether a note was as loud a moment ago: then it only rings on.
     function ringsOn(midi) {
       const from = slowFilled - riseLength, earlier = from - Math.round(RING_CHECK_S * slowRate);
       if (earlier < 0) return false;
-      const loudness = start => {
-        const samples = slowWindow(start);
-        return HARMONICS.reduce((sum, h) => sum + toneLevel(samples, Music.midiToFreq(midi) * h), 0);
-      };
-      return loudness(from) <= RING_GROWTH * loudness(earlier);
+      return loudnessOf(slowWindow(from), midi) <= RING_GROWTH * loudnessOf(slowWindow(earlier), midi);
     }
 
     // How much of each note a pick at time `at` added: { note: 0..1 }, 1 for the note that rose
     // most. Strings ringing on from before don't rise, so this hears the new note among them
     // (a low E under a ringing B has no pitch YIN could find). null = no new note.
     function pickedNotes(at) {
-      const before = slowWindow(Math.max(0, Math.round((at - RISE_BEFORE_S) * slowRate) - riseLength));
-      const after = slowWindow(Math.round((at + RISE_AFTER_S) * slowRate));
+      const before = windowBefore(at);
+      const after = windowAfter(at);
       const rise = {};
       let most = 0, mostLevel = 0; // of the note that rose most: by how much, and how loud it is now
       for (let midi = RISE_LOW; midi <= RISE_HIGH; midi++) {
@@ -365,10 +424,15 @@
       const newAttack = afterSkip ? attack > usedAttack : attack >= usedAttack + NEW_ATTACK_S;
 
       // Once enough was heard after an attack: which note it added.
-      if (attack > -Infinity && (!picked || picked.attack !== attack) && time >= attack + RISE_AFTER_S + RISE_WINDOW_S) {
+      if (attack > -Infinity && (!picked || picked.attack !== attack) && heardAfter(time, attack)) {
         picked = { attack, share: pickedNotes(attack) };
       }
       const share = picked && picked.attack === attack ? picked.share : null;
+
+      // The same note again: a noise while it rings on isn't a pick.
+      if (strength && strength.db == null && heardAfter(time, strength.at)) strength.db = toDb(loudnessOf(windowAfter(strength.at), lastHeard));
+      const repeats = !afterSkip && previous === wanted;
+      if (repeats && newAttack && repick !== attack && pickedAgain(lastHeard, time)) repick = attack;
 
       const rose = newAttack && share && shareOf(share, wanted) >= RISE_RIGHT;
       const steadyPitch = readings.slice(-4).filter(reading => sameNote(reading, wanted));
@@ -379,7 +443,7 @@
       const right = rose || (steadyPitch.length >= RIGHT_READINGS && !onlyRings
         && (previous == null || samePitchClass(previous, wanted) || !ringsOn(Math.round(steadyPitch[0]))));
       // The same note again (or its octave) must be played again, not just ring on.
-      if (right && (newAttack || !afterSkip && (previous == null || !samePitchClass(previous, wanted)))) {
+      if (right && (!repeats || repick >= usedAttack + NEW_ATTACK_S) && (newAttack || !afterSkip && (previous == null || !samePitchClass(previous, wanted)))) {
         events.push({ type: 'right', index, round, midi: wanted, time });
         position++;
         lastHeard = steadyPitch.length ? Math.round(steadyPitch[steadyPitch.length - 1]) : wanted;
@@ -387,6 +451,7 @@
         // stands in for it, so the same sound can't count twice. Its pick may still follow: a
         // finger landing on the string can sound the note just before.
         usedAttack = newAttack && time - attack < OWN_ATTACK_S ? attack : time + EARLY_S;
+        strength = { at: newAttack && time - attack < OWN_ATTACK_S ? attack : time - RISE_WINDOW_S, db: null };
         afterSkip = false;
         readings = [];
         reported = null;
@@ -425,6 +490,12 @@
           ring[filled % WINDOW] = samples[i];
           filled++;
           slowSum += samples[i];
+          clickSum += (samples[i] - lastSample) ** 2;
+          lastSample = samples[i];
+          if (filled % clickBlock === 0) {
+            clicks[(filled / clickBlock - 1) % clicks.length] = 10 * Math.log10(clickSum / clickBlock + 1e-12);
+            clickSum = 0;
+          }
           if (filled % RISE_DECIMATE === 0) {
             slow[slowFilled++ % slow.length] = slowSum / RISE_DECIMATE;
             slowSum = 0;

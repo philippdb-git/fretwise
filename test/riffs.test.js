@@ -147,6 +147,16 @@ check('...played in one octave it counts too', tell(follow([53, 50, 62, 60], pla
   for (let i = 0; i < 0.03 * SR; i++) knocked[Math.round(2.0 * SR) + i] += 0.12 * (((Math.sin(i * 78.233) * 43758.5453) % 1)) * Math.exp(-i / (0.006 * SR));
   check('...a knock while the low note rings is not the high one', tell(follow([53, 50, 62], knocked)), '+53 +50');
 }
+{
+  // The same note again, while a finger knocks the guitar or brushes the fading string.
+  const knock = (at, size) => {
+    const x = play([45], { gap: 1.6 });
+    for (let i = 0; i < 0.03 * SR; i++) x[Math.round(at * SR) + i] += size * ((Math.sin(i * 78.233) * 43758.5453) % 1) * Math.exp(-i / (0.006 * SR));
+    return x;
+  };
+  check('a knock while a note rings is not the note again', [0.02, 0.05].map(size => tell(follow([45, 45, 45], knock(2.1, size)))), ['+45', '+45']);
+}
+check('quick repeats all count', [0.4, 0.3, 0.25].map(gap => tell(follow([40, 40, 40, 40], play([40, 40, 40, 40], { gap })))), new Array(3).fill('+40 +40 +40 +40'));
 check('the right note two octaves away counts too', tell(follow([64, 67], play([40, 43]))), '+64 +67');
 const ringing = play([45]).subarray(Math.round(0.9 * SR)); // starts in the middle of the note
 check('one sound counts once, even if it rang before the start', tell(follow([45, 45, 45, 50], ringing)), '+45');
@@ -220,6 +230,12 @@ if (roundFrom(5, 6)) {
 const sunshine = recording('riff_sunshine.wav', 106.6, [62, 62, 60, 62, 57, 56, 55, 50, 53, 50]);
 if (sunshine) check('16 rounds: the low D ringing on is not the high D; one open A and two open Es', sunshine, [160, [45, 40, 40]]);
 else console.log('skipped: recordings/riff_sunshine.wav is not here');
+if (sunshine) {
+  const count = (midis, spans) => spans.map(([from, to]) => recording('riff_sunshine.wav', from, midis, to)[0]).join(' ');
+  check('two high Ds are never three', count([62, 62, 62, 62], [[137.5, 140], [160.5, 161.55], [171.3, 173], [200.9, 201.8], [221.9, 222.95], [254.6, 255.7], [288.3, 289.5]]), '2 2 2 2 2 2 2');
+  // One low D ringing for seconds, with noises. The last one still counts twice.
+  check('a low D ringing on is not another low D', count([53, 50, 50, 50, 50], [[144, 149.6], [155, 160.5], [166, 171.3], [215.4, 221.9], [260.2, 266.5], [272, 277.2], [294.4, 299.9]]), '2 2 2 2 2 2 3');
+}
 
 // ---------------------------------------------------------------- summary
 console.log('\nSummary');
