@@ -15,6 +15,7 @@ strumming practice. It runs in Chrome on Android and keeps progress in the phone
 | `tools/songs.js` | Checks the songs in `songs/` (not in git) and bundles them for the phone: `node tools/songs.js` |
 | `sw.js`, `manifest.webmanifest`, `icon*` | Offline cache and "Add to Home screen" support |
 | `test/*.test.js` | Tests, one file per topic. All of them: `node test/all.js`. Some also use `recordings/` when it is there |
+| `tools/release.js` | Raises the version number everywhere for a release: `node tools/release.js` |
 | `tools/record_takes.py` | Guided recording of real guitar takes into `recordings/` (not in git) |
 | `tools/analyze.js` | Replays `recordings/*.wav` through the app's detection: `node tools/analyze.js` |
 | `tools/onsets.js` | Runs the strum-timing detector over `recordings/*.wav`: `node tools/onsets.js` |
@@ -107,5 +108,5 @@ Only standard tuning: tab for drop D and other tunings is refused.
 Chords are the keys in `music.js`, for example `G`, `G-big`, `G5-rock`, `F` (mini F), `F-barre`, `G/B`.
 
 ## Updating
-For a release, bump the version in four places: `VERSION` in `sw.js`, `APP_VERSION` in `app.js`, and in `index.html`
-`data-version` and every `?v=`. `node test/version.test.js` checks that they agree: a page with scripts of another version breaks the app.
+For a release, run `node tools/release.js`. It raises the version in `sw.js`, `app.js` and `index.html`
+and runs `test/version.test.js`, which checks that they agree: a page with scripts of another version breaks the app.
