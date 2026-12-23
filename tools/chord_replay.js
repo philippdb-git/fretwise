@@ -7,7 +7,7 @@
 // events) and the app's verdict for every strum.
 //
 // This runs the audio through the same strum detector, level tracker and strum judge as the
-// app, frame by frame (one every 40 ms, FFT 16384), and prints every strum:
+// app, frame by frame (one every 50 ms, FFT 16384), and prints every strum:
 //   time · expected chord · replay verdict · the app's verdict · notes heard (score, missing)
 //   · every string's prominence (dB, needs STRING_RING_DB) · muted strings (dB, ring from
 //   MUTED_RING_DB) · loudness against the threshold
@@ -20,7 +20,9 @@ const { withCapo } = require('../songs.js');
 const { readWav, describeMic } = require('./wav.js');
 const { N, spectrumDb } = require('./spectrum.js');
 
-const HOP_MS = 40;
+// The app analyses at most every 40 ms, but only when the screen refreshes: at 60 Hz that is a
+// frame every 50 ms (so in the real phone recordings).
+const HOP_MS = 50;
 const RMS_WINDOW = 2048;
 
 function readSession(file) {

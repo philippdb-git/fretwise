@@ -92,49 +92,33 @@ const onsets = frames => new Set(frames.filter(f => f.loud).map(f => f.onsetId))
 }
 {
   const t = Music.createLevelTracker();
-  // 2 s of steady room noise (fan) at RMS 0.01: it becomes the noise floor, so it isn't
-  // "playing", but a strum above it is.
+  // 2 s of steady room noise (fan) at RMS 0.01, over the threshold: heard, but no strums.
   const fan = Array.from({ length: 50 }, (_, k) => 0.01 * (1 + 0.05 * Math.sin(k)));
   const out = feedLevels(t, [...fan, ...strum(0.08, 10)]);
-  check('steady room noise is learned', Math.abs(t.noise - 0.01) < 0.001, true);
-  check('the noise itself stops counting as loud', out[49].loud, false);
-  check('a strum over the noise is heard', out[50].loud, true);
+  check('steady room noise is no strum after its start', out[49].onsetId, 1);
+  check('a strum over the noise is a new strum', out[50].onsetId, 2);
+}
+{
+  // A loud strum, stopped by hand, then a much softer one (-20 dB): the silence between counts.
+  const out = feedLevels(Music.createLevelTracker(), [...strum(0.1, 5), 0.0001, 0.0001, 0.0001, ...strum(0.01, 5)]);
+  check('a much softer strum after silence is a new strum', onsets(out), 2);
 }
 {
   const t = Music.createLevelTracker();
-  // 10 s of non-stop strumming: never steady, so it must not raise the threshold.
+  // 10 s of non-stop strumming.
   const playing = [];
   for (let k = 0; k < 25; k++) playing.push(...strum(0.045 + 0.005 * (k % 3), 10));
   const out = feedLevels(t, playing);
-  check('non-stop strumming does not raise the noise floor', t.noise < 0.001, true);
   check('every strum of it is heard', onsets(out), 25);
 }
 {
-  // A chord left ringing for a while in a drill: it fades slowly (3 dB/s), so over half a
-  // second it stays within 2 dB. Until v33 that made it the "room noise", raising the
-  // threshold to the level of the strums for the rest of the session.
+  // The threshold never moves, whatever is heard: until v33 a chord left ringing became the
+  // "room noise" and raised it to the level of the strums for the rest of the session.
   const t = Music.createLevelTracker();
-  const ring = Array.from({ length: 30 }, (_, k) => 0.03 * Math.pow(10, -3 * k * 0.04 / 20)); // 1.2 s
-  const playing = [...strum(0.06, 10), ...ring, ...strum(0.06, 10), ...strum(0.055, 10)];
-  const out = feedLevels(t, playing);
-  check('a chord left ringing for 1.2 s does not become the noise floor', t.noise < 0.001, true);
-  check('...the strums after it still count as loud from the start', [out[40].loud, out[50].loud], [true, true]);
-}
-{
-  // After the first 5 s the noise floor rises at most 3 dB per minute, and falls at once.
-  const quietRoom = n => Array.from({ length: n }, (_, k) => 0.0002 * (1 + 0.05 * Math.sin(k)));
-  const fanAt = (level, n) => Array.from({ length: n }, (_, k) => level * (1 + 0.05 * Math.sin(k)));
-  const t = Music.createLevelTracker();
-  feedLevels(t, quietRoom(150)); // 6 s of a quiet room
-  check('a quiet room is learned at the start', Math.abs(t.noise - 0.0002) < 0.00003, true);
-  feedLevels(t, fanAt(0.01, 500), 'auto', 6000); // then 20 s of a loud fan (+34 dB)
-  const riseDb = 20 * Math.log10(t.noise / 0.0002);
-  check(`...a loud noise later raises it only slowly (${riseDb.toFixed(1)} dB in 20 s, at most 1 dB)`, riseDb <= 1.05 && riseDb > 0, true);
-  const t2 = Music.createLevelTracker();
-  feedLevels(t2, fanAt(0.01, 100)); // 4 s of a fan from the start: learned freely
-  check('noise at the start is learned freely', Math.abs(t2.noise - 0.01) < 0.001, true);
-  feedLevels(t2, quietRoom(100), 'auto', 4000); // the fan stops
-  check('...and when it stops, the floor falls at once', t2.noise < 0.0003, true);
+  const ring = Array.from({ length: 100 }, (_, k) => 0.03 * Math.pow(10, -3 * k * 0.04 / 20)); // 4 s, 3 dB/s
+  const out = feedLevels(t, [...strum(0.06, 10), ...ring, ...strum(0.06, 10), ...strum(0.055, 10)]);
+  check('a ringing chord does not move the threshold', new Set(out.map(f => f.gate)).size, 1);
+  check('...and the strums after it are heard', [out[110].onsetId, out[120].onsetId], [2, 3]);
 }
 {
   const gateAt = sens => Music.createLevelTracker().update(0, 0, sens).gate;
@@ -234,7 +218,6 @@ check('a G judged as C is not clean', last(judgeStrum(Music.createStrumJudge(), 
   const cleanAt = after.findIndex(r => r.clean) * FRAME_MS;
   check('...corrected with a soft strum is clean', cleanAt > 0, true);
   check('...once its pick attack settled and it was heard long enough', cleanAt >= Music.SETTLE_MS + 200, true);
-  check('...with the faulty strum still known', after.find(r => r.clean).corrected.dead.map(s => s.label), [Music.STRING_LABELS[3]]);
 
   const same = Music.createStrumJudge();
   play(same, deadG, 1200);

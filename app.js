@@ -29,7 +29,7 @@
   const NBSP = '\u00a0';
   // Shown in session recordings, so a replay knows which version judged them. Raised by
   // tools/release.js, together with sw.js and index.html.
-  const APP_VERSION = 'v49';
+  const APP_VERSION = 'v50';
 
   // The page and the scripts must be of the same version: an old index.html from the browser's
   // cache lacks elements this script needs. Then fetch the new page and load again, once.
@@ -343,7 +343,7 @@
     },
   };
 
-  // 'auto' (follow the room's noise level) unless the user set the slider manually.
+  // 'auto' (hears everything but silence) unless the user set the slider manually.
   function micSensitivity() {
     return state.prefs.autoSens ? 'auto' : state.prefs.sens;
   }

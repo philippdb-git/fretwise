@@ -326,13 +326,8 @@
     const hi = Math.min(dbSpectrum.length - 2, Math.ceil(maxF / binHz));
     const magnitude = i => Math.pow(10, dbSpectrum[i] / 20);
 
-    let peakDb = -Infinity;
-    for (let i = lo; i <= hi; i++) peakDb = Math.max(peakDb, dbSpectrum[i]);
-    const floorDb = peakDb - 45; // ignore anything far below the loudest partial
-
     for (let i = lo; i <= hi; i++) {
       const value = dbSpectrum[i];
-      if (value < floorDb) continue;
       if (value < dbSpectrum[i - 1] || value < dbSpectrum[i + 1]) continue; // local peaks only
 
       // Refine the peak frequency (parabolic interpolation over the neighbouring bins).
@@ -343,7 +338,6 @@
 
       const midi = freqToMidi(freq);
       const deviation = Math.abs(midi - Math.round(midi)); // in semitones
-      if (deviation > 0.35) continue; // between notes: noise
       const weight = 1 / (1 + freq / 400); // favour fundamentals over upper partials
       chroma[pitchClass(midi)] += magnitude(i) * weight * (1 - deviation);
     }
@@ -383,34 +377,24 @@
     return peak;
   }
 
-  // Median dB in the bands 1–2.5 semitones either side of freq: the local "floor".
-  function localFloorDb(db, sampleRate, fftSize, freq) {
+  // dB values 1–2.5 semitones to one side of freq (side: -1 below, 1 above), quietest first.
+  function besideDb(db, sampleRate, fftSize, freq, side) {
     const binHz = sampleRate / fftSize;
-    const values = [];
-    const bandsInSemitones = [[-2.5, -1], [1, 2.5]];
-    for (const [from, to] of bandsInSemitones) {
-      const lo = Math.floor(freq * Math.pow(2, from / 12) / binHz);
-      const hi = Math.ceil(freq * Math.pow(2, to / 12) / binHz);
-      for (let i = Math.max(1, lo); i <= hi && i < db.length; i++) values.push(db[i]);
-    }
-    values.sort((x, y) => x - y);
-    return values.length ? values[Math.floor(values.length / 2)] : -Infinity;
+    const edges = [1, 2.5].map(semitones => freq * Math.pow(2, side * semitones / 12) / binHz).sort((a, b) => a - b);
+    return Array.from(db.slice(Math.max(1, Math.floor(edges[0])), Math.ceil(edges[1]) + 1)).sort((a, b) => a - b);
   }
 
-  // Like localFloorDb, but the quieter of the two sides: a played note next to the pitch
-  // (on one side) doesn't raise the floor. Used for muted strings, where the checked pitch
-  // sits between played notes.
+  // The local "floor" around freq: the median (dB) of both sides together.
+  function localFloorDb(db, sampleRate, fftSize, freq) {
+    const values = [-1, 1].flatMap(side => besideDb(db, sampleRate, fftSize, freq, side));
+    return upperMedian(values);
+  }
+
+  // The same, but the quieter of the two sides: a played note next to the pitch (on one side)
+  // doesn't raise the floor. Used for muted strings, where the checked pitch sits between
+  // played notes.
   function quieterSideFloorDb(db, sampleRate, fftSize, freq) {
-    const binHz = sampleRate / fftSize;
-    const sides = [[-2.5, -1], [1, 2.5]].map(([from, to]) => {
-      const values = [];
-      const lo = Math.floor(freq * Math.pow(2, from / 12) / binHz);
-      const hi = Math.ceil(freq * Math.pow(2, to / 12) / binHz);
-      for (let i = Math.max(1, lo); i <= hi && i < db.length; i++) values.push(db[i]);
-      values.sort((x, y) => x - y);
-      return values.length ? values[Math.floor(values.length / 2)] : Infinity;
-    });
-    return Math.min(...sides);
+    return Math.min(...[-1, 1].map(side => upperMedian(besideDb(db, sampleRate, fftSize, freq, side))));
   }
 
   // How far (dB) the pitch at freq stands out above the nearby spectrum.
@@ -436,10 +420,8 @@
   const CHECK_HARMONICS = [1, 2, 3];
   // A checked pitch must be this far from every played note and its harmonics 2–12: at least
   // 1.1 semitones, and at least 15 Hz (about 5 FFT bins, the width of a peak at low pitches).
-  // Above 1 kHz the played notes' overtones are too dense to tell anything apart.
   const CHECK_CLEARANCE = { semitones: 1.1, hz: 15 };
   const CHECK_PLAYED_HARMONICS = 12;
-  const CHECK_MAX_HZ = 1000;
   // A note with only one clear harmonic is checked only if that harmonic is above this
   // (the body resonance and weak phone bass make single low pitches unreliable).
   const CHECK_SINGLE_MIN_HZ = 150;
@@ -463,7 +445,7 @@
         const semitones = 12 * Math.log2(other / freq);
         return semitones >= from && semitones <= to;
       });
-      return freq <= CHECK_MAX_HZ && !near && !(sideBusy(-2.5, -1) && sideBusy(1, 2.5));
+      return !near && !(sideBusy(-2.5, -1) && sideBusy(1, 2.5));
     };
     // The note with its clear harmonics, or null if it can't be checked: it needs two clear
     // harmonics, or one well above the body resonance.
@@ -551,7 +533,6 @@
   // 5. Chord matching
   // ======================================================================
 
-  const MIN_CHORD_SCORE = 0.78;    // cosine similarity the target chord needs
   const BEST_SCORE_MARGIN = 0.04;  // the target may trail the best-matching chord by this much
   const MISSING_NOTE_LEVEL = 0.18; // a shape note below this (chroma, 0..1) counts as missing
 
@@ -574,9 +555,7 @@
       .filter(tone => chroma[tone] < MISSING_NOTE_LEVEL)
       .map(tone => NOTE_NAMES[tone]);
 
-    const ok = score >= MIN_CHORD_SCORE
-      && score >= best.score - BEST_SCORE_MARGIN
-      && missing.length === 0;
+    const ok = score >= best.score - BEST_SCORE_MARGIN && missing.length === 0;
     return { ok, score, heard: best.name, missing };
   }
 
@@ -584,35 +563,21 @@
   // 6. Live analysis state (shared by the app and the offline tests)
   // ======================================================================
 
-  // Tracks the noise floor, decides when sound is loud enough, and spots new strums.
-  // Call update() once per analysis frame with the frame's RMS level, a timestamp (ms), the mic
-  // sensitivity and whether the strum detector (createOnsetDetector, with
-  // CHORD_STRUM_REFRACTORY_S) heard a strum since the last frame (`struck`).
+  // Decides when sound is loud enough and spots new strums. Call update() once per analysis
+  // frame with the frame's RMS level, a timestamp (ms), the mic sensitivity and whether the strum
+  // detector (createOnsetDetector, with CHORD_STRUM_REFRACTORY_S) heard a strum since the last
+  // frame (`struck`).
   // Returns { loud, gate, sinceOnset, onsetId, softStrum }. onsetId changes with every strum
   // that the loudness shows. softStrum: only the strum detector heard one in this frame, a
-  // softer strum over a chord that still rings (in a real recording of 74 such strums the
-  // loudness showed 49, the strum detector all) or just a finger noise. So it doesn't count as
+  // softer strum over a chord that still rings, or just a finger noise. So it doesn't count as
   // a strum; it only lets the judge check whether a faulty chord was corrected (createStrumJudge).
-  // How far above the noise floor sound must be to count as playing (3x RMS = about +10 dB).
-  const NOISE_HEADROOM = 3;
-  // Lowest threshold in auto mode (RMS 0.0003 = -70 dBFS).
-  const AUTO_MIN_GATE = 0.0003;
-  // Sound counts as steady (room noise rather than a guitar) when its loudness stays within
-  // STEADY_RANGE (1.26x RMS = 2 dB) for STEADY_FRAMES frames (40 x 40 ms = 1.6 s). Half a second
-  // was too short: in a metronome drill (strumming non-stop) a chord left ringing stayed within
-  // 2 dB that long, became the "room noise", and the threshold rose to the level of the strums
-  // for the rest of the session (a real recording: from -70 to -18 dB after 22 s, so chords
-  // were only recognized when hammered). A ringing chord fades well over 2 dB in 1.6 s.
-  const STEADY_FRAMES = 40;
-  const STEADY_RANGE = 1.26;
-  // The noise floor follows the room freely for the first NOISE_FREE_MS after the mic starts
-  // (usually quiet, before playing; in a noisy room the noise itself is the first "sound", so
-  // the first strum can't mark the end). After that it may rise at most NOISE_RISE_DB_PER_MIN
-  // and still fall at once: the room hardly changes during a few minutes of practice, and
-  // steady sound while playing is more likely a ringing chord than new room noise.
-  const NOISE_FREE_MS = 5000;
-  const NOISE_RISE_DB_PER_MIN = 3;
-  // Per-frame fade of the remembered strum peak (0.97 per 40 ms = about -6.5 dB per second).
+
+  // The threshold (RMS) in auto mode: -70 dBFS, only to skip silence. It doesn't follow the
+  // room: a chord only counts when its notes and strings match, so letting noise through is
+  // harmless, while a threshold that rises hides strums (until v33 a ringing chord was taken
+  // for room noise, and chords were only recognized when hammered).
+  const AUTO_GATE = 0.0003;
+  // Per-frame fade of the remembered strum peak (0.97 per frame of 40–50 ms = about -6 dB per second).
   const STRUM_PEAK_FADE = 0.97;
   // A jump this soon after a strum started is still that strum's attack (the frame after the
   // attack compares itself with the level before the strum and would count it twice).
@@ -623,93 +588,35 @@
   const CHORD_STRUM_REFRACTORY_S = 0.2;
 
   function createLevelTracker() {
-    // Current noise-floor estimate (RMS). Starts low (-80 dBFS) and is raised by what the
-    // room actually sounds like, so quiet strums count right after the mic starts.
-    let noise = 0.0001;
-    let prevRms = 0;        // RMS of the previous frame
-    let prevRms2 = 0;       // RMS two frames back
-    let onsetAt = 0;        // time of the latest strum onset
-    let onsetId = 0;        // counts strums; changes when a new strum starts
-    let quietSince = 0;     // time the sound dropped below the gate (0 = currently loud)
-    let strumPeak = 0;      // loudest RMS since the latest onset
-    const recent = [];      // the last STEADY_FRAMES RMS values, to tell steady noise from playing
-    const history = [];     // RMS values from steady stretches, for the noise-floor estimate
+    let prevRms = 0, prevRms2 = 0; // RMS one and two frames back
+    let strumPeak = 0;             // loudest RMS since the latest strum, slowly fading
+    let onsetAt = -Infinity;       // time of the latest strum
+    let onsetId = 0;               // counts strums
 
-    // Loudness threshold (RMS) above which sound counts as playing.
-    // sens = 'auto': follow the room. The threshold sits NOISE_HEADROOM times above the
-    //   measured noise floor (about 10 dB), so quiet strums in a quiet room are heard and a
-    //   noisy room raises it by itself. AUTO_MIN_GATE only guards against digital silence.
-    //   Letting a little noise through is harmless: a chord only counts when its notes and
-    //   strings match.
-    // sens = 1..10 (manual): a base level that drops 30% per step, but never below
-    //   NOISE_HEADROOM times the noise floor.
-    function gate(sens) {
-      const followRoom = noise * NOISE_HEADROOM;
-      if (sens === 'auto') return Math.max(AUTO_MIN_GATE, followRoom);
-      return Math.max(0.012 * Math.pow(0.7, sens - 1), followRoom);
-    }
-
-    let noiseAt = null;     // time of the last noise-floor update (ms)
-    let startedAt = null;   // time of the first update (ms)
-
-    function updateNoiseFloor(rms, now) {
-      // Only steady sound teaches the noise floor. Room noise (fan, traffic, hum) stays
-      // level, while a guitar always fades out or gets strummed again. Without this, non-stop
-      // strumming in a drill was mistaken for noise and pushed the threshold up until
-      // strums no longer counted.
-      recent.push(rms);
-      if (recent.length > STEADY_FRAMES) recent.shift();
-      if (recent.length < STEADY_FRAMES) return;
-      const steady = Math.max(...recent) <= Math.min(...recent) * STEADY_RANGE;
-      if (!steady) return;
-
-      // Noise floor = the quietest moments (5th percentile) of the recent steady sound.
-      history.push(rms);
-      if (history.length > 200) history.shift();
-      const sorted = [...history].sort((a, b) => a - b);
-      const measured = sorted[Math.floor(sorted.length * 0.05)];
-      if (measured <= noise || noiseAt === null || now - startedAt < NOISE_FREE_MS) {
-        noise = measured;
-      } else {
-        const minutes = (now - noiseAt) / 60000;
-        noise = Math.min(measured, noise * Math.pow(10, NOISE_RISE_DB_PER_MIN * minutes / 20));
-      }
-      noiseAt = now;
-    }
+    // sens: 'auto', or 1..10 (manual): a threshold that drops 30% per step.
+    const gateFor = sens => (sens === 'auto' ? AUTO_GATE : 0.012 * Math.pow(0.7, sens - 1));
 
     return {
-      get noise() { return noise; },
       update(rms, now, sens, struck = false) {
-        if (startedAt === null) startedAt = now;
-        const gateLevel = gate(sens);
-        const loud = rms > gateLevel;
-        updateNoiseFloor(rms, now);
-
-        // A new strum: sound starts after a real pause (not a flicker around the threshold
-        // as a strum fades), or jumps sharply to near the last strum's peak while ringing.
-        if (!loud && !quietSince) quietSince = now;
-        const pausedLongEnough = quietSince && now - quietSince >= 150;
-        const isFirstSound = onsetId === 0;
-        // A strum's attack can be spread over two frames, so also compare with 80 ms ago.
+        const gate = gateFor(sens);
+        const loud = rms > gate;
+        // A new strum: the sound jumps sharply to near the last strum's (fading) peak. An attack
+        // can be spread over two frames, so also compare with 80 ms ago.
         const rose = rms > prevRms * 2 || rms > prevRms2 * 2.5;
-        const suddenJump = rose && rms > strumPeak * 0.5 && now - onsetAt >= MIN_STRUM_GAP_MS;
-        const newStrum = loud && (pausedLongEnough || isFirstSound || suddenJump);
-        const softStrum = loud && !newStrum && struck && now - onsetAt >= MIN_STRUM_GAP_MS;
+        const settled = now - onsetAt >= MIN_STRUM_GAP_MS;
+        const newStrum = loud && rose && rms > strumPeak * 0.5 && settled;
+        const softStrum = loud && struck && !newStrum && settled;
         if (newStrum) {
           onsetAt = now;
           onsetId++;
           strumPeak = 0;
         }
-
-        if (loud) {
-          quietSince = 0;
-          // The remembered peak fades like a ringing guitar does, so a quieter strum right
-          // after a loud one (back-to-back chords in a drill) still counts as a new strum.
-          strumPeak = Math.max(strumPeak * STRUM_PEAK_FADE, rms);
-        }
+        // Fades like a ringing guitar, so a quieter strum after a loud one still counts as new;
+        // silence forgets it.
+        strumPeak = loud ? Math.max(strumPeak * STRUM_PEAK_FADE, rms) : 0;
         prevRms2 = prevRms;
         prevRms = rms;
-        return { loud, gate: gateLevel, sinceOnset: loud ? now - onsetAt : 0, onsetId, softStrum };
+        return { loud, gate, sinceOnset: loud ? now - onsetAt : 0, onsetId, softStrum };
       },
     };
   }
@@ -775,7 +682,6 @@
   //   { r: matchChord result, notesOk, strings, dead, muted, ringing, enough, clean, bodyMs }.
   //   strings/dead: played strings and those that don't ring; muted/ringing: checked muted
   //   strings and those that ring although they shouldn't.
-  //   Clean only thanks to a soft strum: also corrected, the result of the faulty strum before.
   function createStrumJudge() {
     const whole = createStrumListener(); // the sound since the strum (onsetId) began
     const again = createStrumListener(); // the sound since a soft strum after it was faulty
@@ -810,7 +716,6 @@
         if (sinceSoft === null) latest = result;
         if (result.clean || sinceSoft === null || sinceSoft < SETTLE_MS) return result;
         latest = again.feed(frame, chord);
-        if (latest.clean) return { ...latest, corrected: result };
         return latest.enough ? latest : result;
       },
     };
@@ -2097,7 +2002,6 @@
   //   unclean strum that was heard enough is fixed, and one too short to judge stays null.
   function gradeFirstStrum(result, { ended = false } = {}) {
     if (!result) return null;
-    if (result.corrected) return { grade: 'fixed', problems: strumProblems(result.corrected) };
     if (result.clean) return { grade: 'perfect', problems: [] };
     if (!result.enough) return null;
     if (result.bodyMs >= PFC_GRADE_MS || ended) return { grade: 'fixed', problems: strumProblems(result) };

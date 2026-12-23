@@ -49,8 +49,8 @@ With USB debugging on: `adb reverse tcp:8000 tcp:8000`, then open `http://localh
 ## Tips for good detection
 - Put the phone 30–60 cm from the guitar, in a quiet room.
 - Strum once and let the chord ring. Muted or buzzing strings show up as "Missing …".
-- Mic sensitivity adapts to your room automatically (Progress → Settings). Switch it off only to
-  set the level by hand.
+- By default the app hears everything but silence. Switch "Set mic sensitivity automatically" off
+  (Progress → Settings) only if you want to set the level by hand.
 - Detection is deliberately lenient. G7 also counts as G, and Fmaj7 as F.
 - Each string of the shape must ring at its exact pitch: open strings not touched by a finger,
   fretted strings pressed down properly. The threshold (13 dB, `STRING_RING_DB` in `music.js`)

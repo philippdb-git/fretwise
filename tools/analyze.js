@@ -9,7 +9,9 @@ const { spectrumDb } = require('./spectrum.js');
 const Music = require('../music.js');
 
 const N = 16384;      // FFT size, same as the app's AnalyserNode
-const HOP_MS = 40;    // one analysis frame every 40 ms, like the app's tick
+// The app analyses at most every 40 ms, but only when the screen refreshes: at 60 Hz that is a
+// frame every 50 ms (so in the real phone recordings).
+const HOP_MS = 50;
 // Optional environment variables to stress-test the detection (defaults reproduce the app's defaults):
 //   FRETWISE_SENS=auto|1..10   mic sensitivity (default auto, like the app)
 //   FRETWISE_GAIN_DB=-20       make the recordings quieter/louder, e.g. to mimic a weaker phone mic
