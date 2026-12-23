@@ -116,6 +116,13 @@ check('a "Verse 2" written in the song keeps its name', partNames('title: T\n[Ve
 check('...also when it comes first', partNames('title: T\n[Verse 2]\n| G |\n[Verse]\n| C |\n[Verse]\n| D |\n[Verse]\n| F |'), ['Verse 2', 'Verse', 'Verse 3', 'Verse 4']);
 const writtenOut = parse('title: T\n[Verse]\n| G | D |\n[Chorus]\n| C |\n[verse]\n| G | D |');
 check('a verse written out again is the same verse', Songs.songParts(writtenOut).map(p => p.name), ['Verse', 'Chorus']);
+{
+  // The bars run on across sections, so the next bar can always be shown.
+  const long = Songs.songSlots(parse('title: L\n[A]\n| G | D | Em | C | G D |\n[B] x2\n| Am | C |'));
+  check('bars in rows: every section and repeat starts a new row', Songs.barRows(long, 4, 4),
+    [{ section: 'A', bars: [[0], [1], [2], [3]] }, { section: null, bars: [[4, 5]] },
+      { section: 'B', bars: [[6], [7]] }, { section: 'B', bars: [[8], [9]] }]);
+}
 check('one section, three times (without its own repeat)', Songs.songSlots(song, { part: 0, times: 3 }).map(s => s.key).join(' '), 'G Am D G Am D G Am D');
 check('which chord at which beat', [-0.5, 0, 3.9, 4, 6.5, 35.9, 36].map(b => Music.slotAt(slots, b)), [-1, 0, 0, 1, 2, 11, 12]);
 const next = i => { const n = Songs.nextChange(slots, i); return n && [n.slot.key, n.beats]; };

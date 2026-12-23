@@ -29,7 +29,7 @@
   const NBSP = '\u00a0';
   // Shown in session recordings, so a replay knows which version judged them. Raised by
   // tools/release.js, together with sw.js and index.html.
-  const APP_VERSION = 'v50';
+  const APP_VERSION = 'v51';
 
   // The page and the scripts must be of the same version: an old index.html from the browser's
   // cache lacks elements this script needs. Then fetch the new page and load again, once.
@@ -2668,12 +2668,13 @@
         totalBeats: Songs.totalBeats(slots),
         t0: ctx.currentTime + 0.35,        // AudioContext time of the first count-in click
         shown: null,                       // slot on screen
-        shownSection: null,                // first slot of the section on screen
+        rows: [],                          // rows of bars: { el, slots }, see drawBars
         boxes: {},                         // slot -> its cell in the bars, see barBox
         changeAt: 0,                       // beat of the next different chord (or the end)
         shownBeat: null,
       };
       run.start = run.t0 + countIn * beatDur;
+      drawBars();
       run.slotJudge = Music.createSlotJudge({ slots, chords, start: run.start, beatDur, judge: strumJudge(recording.strum) });
       const onTime = Music.drillOnTimeWindow(beatDur);
       run.strumTimer = startStrumTimer({ ...run, slotLength: beatDur, expects: Songs.expectedStrums(slots), onTime });
@@ -2688,7 +2689,7 @@
       byId('gRunCapo').textContent = `Capo on fret ${song.capo}`;
       run.clickTimer = startClicks({ ...run, total: countIn + run.totalBeats });
       panel('run');
-      window.scrollTo(0, 0);
+      byId('gRun').scrollIntoView(); // past the header, so the bars and the timing fit on a phone
       run.raf = requestAnimationFrame(draw);
     }
 
@@ -2722,7 +2723,27 @@
       run.raf = requestAnimationFrame(draw);
     }
 
-    // The current chord, the next one, and the section's chords with their results.
+    // All bars of the run, section by section. showSlot shows the rows around the current bar.
+    function drawBars() {
+      const perRow = barsPerRow(run.song);
+      const container = byId('gResults');
+      container.innerHTML = '';
+      run.rows = Songs.barRows(run.slots, run.beats, perRow).map(({ section, bars }) => {
+        const el = element('div', 'bar-row');
+        if (section) el.appendChild(element('div', 'bar-row-name', section));
+        const grid = element('div', `song-bars per-${perRow}`);
+        bars.forEach(slots => {
+          const bar = barBox(slots.map(s => run.slots[s]));
+          grid.appendChild(bar.el);
+          bar.cells.forEach((cell, i) => { run.boxes[slots[i]] = cell; });
+        });
+        el.appendChild(grid);
+        container.appendChild(el);
+        return { el, slots: bars.flat() };
+      });
+    }
+
+    // The current chord, the next one, and the bars around it with their results.
     // slot -1 = count-in (shows the first chord).
     function showSlot(slot) {
       const index = Math.max(0, slot);
@@ -2740,36 +2761,11 @@
       byId('gNextDia').innerHTML = next && next.slot.key ? diagram(Music.CHORD_BY_KEY[next.slot.key]) : '';
       run.changeAt = stretch.start + stretch.beats;
 
-      // The section's bars, drawn when a section starts.
-      const startsBar = s => run.slots[s].start % run.beats === 0;
-      const startsSection = s => run.slots[s].bar === 1 && startsBar(s);
-      let first = index;
-      while (!startsSection(first)) first--;
-      if (first !== run.shownSection) {
-        run.shownSection = first;
-        const box = byId('gResults');
-        box.innerHTML = '';
-        box.className = `song-bars per-${barsPerRow(run.song)}`;
-        run.boxes = {};
-        for (let s = first; s < run.slots.length && (s === first || !startsSection(s));) {
-          const bar = run.slots.filter((slot, i) => i >= s && slot.start < run.slots[s].start + run.beats);
-          const { el, cells } = barBox(bar);
-          box.appendChild(el);
-          cells.forEach((cell, i) => {
-            run.boxes[s + i] = cell;
-            showResult(s + i);
-          });
-          s += bar.length;
-        }
-      }
-      // Three rows at a time (the one before, this one, the next), so all stays on the screen.
-      const perRow = barsPerRow(run.song);
-      const rows = Math.ceil(current.bars / perRow);
-      const top = clamp(Math.floor((current.bar - 1) / perRow) - 1, 0, Math.max(0, rows - BAR_ROWS_SHOWN));
-      [...byId('gResults').children].forEach((el, i) => {
-        const row = Math.floor(i / perRow);
-        el.classList.toggle('off', row < top || row >= top + BAR_ROWS_SHOWN);
-      });
+      // Three rows at a time: the one before, this one and the next, so the next bar always
+      // shows, also when it belongs to the next section.
+      const row = run.rows.findIndex(({ slots }) => slots.includes(index));
+      const top = clamp(row - 1, 0, Math.max(0, run.rows.length - BAR_ROWS_SHOWN));
+      run.rows.forEach(({ el }, i) => el.classList.toggle('off', i < top || i >= top + BAR_ROWS_SHOWN));
       Object.entries(run.boxes).forEach(([s, { el }]) => el.classList.toggle('cur', +s === slot));
     }
 
@@ -2780,10 +2776,10 @@
       Object.entries(run.boxes).forEach(([s, { dots }]) => dots.forEach((dot, i) => dot.classList.toggle('on', run.slots[s].start + i === beat)));
     }
 
-    // Colours the slot's chord in the bars, once it is judged and if it is on screen.
+    // Colours the slot's chord in the bars, once it is judged.
     function showResult(slot) {
       const result = run.slotJudge.results[slot];
-      if (result !== null && run.boxes[slot]) run.boxes[slot].el.classList.add(result ? 'ok' : 'miss');
+      if (result !== null) run.boxes[slot].el.classList.add(result ? 'ok' : 'miss');
     }
 
     function onFrame(frame) {

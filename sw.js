@@ -1,5 +1,5 @@
 // Offline cache. Bump VERSION when app files change so phones pick up the update.
-const VERSION = 'fretwise-v50';
+const VERSION = 'fretwise-v51';
 // The scripts and styles carry the version in their address (as in index.html), so a page can
 // never get those of another version from a cache.
 const V = VERSION.replace('fretwise-v', '?v=');

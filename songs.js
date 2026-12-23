@@ -351,6 +351,23 @@
     return slots;
   }
 
+  // The bars to draw while playing along, in rows of perRow; every section starts a new row.
+  // Returns [{ section (its name on the section's first row, else null), bars: [[slot indices]] }].
+  function barRows(slots, beatsPerBar, perRow) {
+    const rows = [];
+    slots.forEach((slot, i) => {
+      const startsBar = slot.start % beatsPerBar === 0;
+      const startsSection = startsBar && slot.bar === 1;
+      if (startsSection || (startsBar && rows[rows.length - 1].bars.length === perRow)) {
+        rows.push({ section: startsSection ? slot.section : null, bars: [] });
+      }
+      const { bars } = rows[rows.length - 1];
+      if (startsBar) bars.push([]);
+      bars[bars.length - 1].push(i);
+    });
+    return rows;
+  }
+
   const totalBeats = slots => (slots.length ? slots[slots.length - 1].start + slots[slots.length - 1].beats : 0);
 
   // The stretch of one chord that slot `index` belongs to, across bar lines: { start, beats }.
@@ -585,7 +602,7 @@ E | . . . . . 3 0 . |`,
 
   const api = {
     SCALES, scale, scaleSong,
-    parseSongs, slug, withId, planImport, songParts, songRiffs, songSlots, totalBeats, chordStretch, nextChange, lengthText,
+    parseSongs, slug, withId, planImport, songParts, songRiffs, songSlots, barRows, totalBeats, chordStretch, nextChange, lengthText,
     expectedStrums, withCapo, clockText, songSummary, makeBackup, readBackup, EXAMPLES, MIN_BPM, MAX_BPM,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

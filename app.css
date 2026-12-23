@@ -948,11 +948,13 @@ button.slot { min-height: 72px; }
 .song-section { display: flex; flex-direction: column; gap: 6px; }
 .song-section-name { font-weight: 700; font-size: .95rem; }
 /* Bars as boxes: a chord is as wide as it lasts, with a dot per beat. */
+.bar-rows { display: grid; gap: 6px; }
+.bar-row.off { display: none; }
+.bar-row-name { font-size: .8rem; font-weight: 700; color: var(--muted); line-height: 1.2; margin-bottom: 2px; }
 .song-bars { display: grid; gap: 6px; }
 .song-bars.per-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .song-bars.per-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .song-bar { display: flex; min-width: 0; min-height: 46px; border-radius: 8px; background: var(--bg); border: 1.5px solid var(--muted); overflow: hidden; }
-.song-bar.off { display: none; }
 .song-cell {
   flex: 1 1 0; min-width: 0; padding: 4px 1px 5px; text-align: center;
   display: flex; flex-direction: column; align-items: center; justify-content: space-between; gap: 3px;
@@ -971,7 +973,7 @@ button.slot { min-height: 72px; }
 .song-chords .diagram svg { width: 104px; }
 #rPlace { font-size: .88rem; }
 .song-chords .diagram.small svg { width: 88px; }
-#gRun { gap: 10px; }
+#gRun { gap: 10px; scroll-margin-top: 8px; }
 .song-length { font-weight: 700; font-size: 1.05rem; margin-bottom: 4px; }
 #gSave { margin-top: 12px; }
 .song-delete { align-self: flex-start; color: var(--bad); }
