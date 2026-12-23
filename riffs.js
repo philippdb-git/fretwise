@@ -445,11 +445,11 @@
     }
 
     // What the player should play now, and what was heard of the latest attack.
-    function situation(time) {
+    function situation() {
       const wanted = midis[position % midis.length];
       const previous = position ? midis[(position - 1) % midis.length] : null;
       return {
-        time, wanted, previous,
+        wanted, previous,
         newAttack: afterSkip ? attack > usedAttack : attack >= usedAttack + NEW_ATTACK_S,
         share: picked && picked.attack === attack ? picked.share : null,
         repeats: !afterSkip && previous === wanted,
@@ -508,7 +508,7 @@
       }
       if (last && last.db == null && meter.heardAfter(time, last.at)) last.db = meter.dbAfter(last.at, last.midi);
 
-      const now = situation(time);
+      const now = situation();
       if (now.repeats && now.newAttack && repick !== attack && pickedAgain(time)) repick = attack;
 
       const place = { index: position % midis.length, round: Math.floor(position / midis.length) };

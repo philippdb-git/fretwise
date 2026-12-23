@@ -1,4 +1,4 @@
-// Fretwise app: tuner, chord practice, chord-change drills, strumming, progress.
+// Fretwise app: tuner, chord practice, chord-change drills, songs and riffs, strumming, progress.
 //
 // Contents:
 //   - Helpers, storage, toast
@@ -27,9 +27,9 @@
   };
   // Non-breaking space: an "empty" text line that still keeps its height in the layout.
   const NBSP = '\u00a0';
-  // Shown in session recordings, so a replay knows which version judged them (keep in step
-  // with VERSION in sw.js).
-  const APP_VERSION = 'v44';
+  // Shown in session recordings, so a replay knows which version judged them. Raised by
+  // tools/release.js, together with sw.js and index.html.
+  const APP_VERSION = 'v45';
 
   // The page and the scripts must be of the same version: an old index.html from the browser's
   // cache lacks elements this script needs. Then fetch the new page and load again, once.
@@ -177,9 +177,9 @@
   const Engine = {
     ctx: null, analyser: null, stream: null, src: null, running: false,
     timeBuf: null, freqBuf: null, listeners: new Set(),
-    mode: 'pitch', // 'pitch' (tuner), 'chroma' (chords, drills) or 'samples' (strumming)
+    mode: 'pitch', // 'pitch' (tuner), 'chroma' (chords, drills) or 'samples' (strumming, riffs)
     samplesUntil: 0, // AudioContext time up to which raw samples were handed out ('samples' mode)
-    wantSamples: false, // also hand out raw samples in 'chroma' mode (the metronome drill's strum timing)
+    wantSamples: false, // also hand out raw samples in 'chroma' mode (strum timing in the metronome drill and songs)
     last: 0, wake: null, levels: Music.createLevelTracker(),
 
     ensureCtx() {
@@ -276,7 +276,7 @@
     // Analyses the latest audio and sends one frame to every listener.
     // frame: {time, dt, rms, loud, level, sinceOnset, onsetId, gate}
     //        + chroma and spectrum (chords mode) or pitch (tuner mode) when loud,
-    //        + samples: {data, endTime} in 'samples' mode: every sample since the last frame,
+    //        + samples: {data, endTime} in 'samples' mode or with wantSamples: every sample since the last frame,
     //          the last one at AudioContext time endTime.
     tick() {
       const now = performance.now();
@@ -755,6 +755,11 @@
   const chordLabel = key => (Music.CHORD_BY_KEY[key] || { chip: key }).chip;
   // A one-minute pair key ("C ⇄ G") with chip labels.
   const pairLabel = pairKey => pairKey.split(' ⇄ ').map(chordLabel).join(' ⇄ ');
+  // A metronome drill's storage key ("C · G-big @ 60", see Metro) with chip labels.
+  const drillLabel = drillKey => {
+    const [chords, bpm] = drillKey.split(' @ ');
+    return `${chords.split(' · ').map(chordLabel).join(' · ')} @ ${bpm} BPM`;
+  };
 
   // Chord pickers: one collapsible group per course module. Grade 1 starts open, and so does
   // every group with a chosen chord; groups opened or closed by hand stay that way.
@@ -1353,7 +1358,7 @@
 
   // ---- the phone's sound delay
   // Phones play a click and hear the guitar with a delay (speaker + microphone, often
-  // 100–250 ms). The strumming tab measures it from its count-in clicks and saves it.
+  // 100–250 ms). Every mode with clicks measures it from its count-in and saves it.
 
   // The saved measurement, or a guess from what the browser reports (see Music.soundDelayFrom).
   function soundDelay() {
@@ -1376,7 +1381,7 @@
   }
 
   // Seconds the chord analysis trails the sound reaching the mic (the FFT window); the
-  // metronome drill adds the phone's sound delay to it.
+  // metronome drill and songs add the phone's sound delay to it.
   const LAG = 0.17;
 
   // The findings of a results screen: [{ text, tip (optional) }], one list item each.
@@ -1440,7 +1445,7 @@
     return box;
   }
 
-  // ===================================================================== shared by the drill and Strum
+  // ===================================================================== shared by the drill, songs and Strum
   // Metronome clicks at 3.2 and 4 kHz: above the strum detector's range (it cuts above
   // 1.2 kHz), so the phone hearing its own click doesn't count as a strum, and far above the
   // chord analysis (up to about 1 kHz).
@@ -1472,7 +1477,7 @@
 
   // Hears and judges the strums over those clicks (see Music.createStrumTimer), and measures
   // the phone's sound delay from the count-in (unless measureDelay is false).
-  function strumTimer({ t0, beatDur, beats, countIn, slotLength, expects, onTime, measureDelay = true }) {
+  function startStrumTimer({ t0, beatDur, beats, countIn, slotLength, expects, onTime, measureDelay = true }) {
     return Music.createStrumTimer({
       sampleRate: Engine.ctx.sampleRate,
       start: t0 + countIn * beatDur,
@@ -1497,17 +1502,17 @@
   const METER_DOTS = 8;
   function createTimingFeedback(lineEl, meterEl) {
     let meterKey = '';
-    let eighth = 0.5;
+    let slot = 0.5; // slot length (s)
     let shownMisses = 0; // strums not heard already announced
     return {
       reset(slotLength, onTime = Music.onTimeWindow(slotLength)) {
-        eighth = slotLength;
+        slot = slotLength;
         meterKey = '';
         shownMisses = 0;
         lineEl.textContent = NBSP;
         lineEl.className = 'sg-feedback';
         meterEl.querySelectorAll('.tm-dot').forEach(dot => dot.remove());
-        const zone = 100 * onTime / eighth; // the meter spans ±half a slot
+        const zone = 100 * onTime / slot; // the meter spans ±half a slot
         meterEl.querySelector('.tm-zone').style.cssText = `left:${50 - zone}%;width:${2 * zone}%`;
       },
       // One judged strum (offset in seconds, null for none).
@@ -1531,7 +1536,7 @@
           const dot = document.createElement('span');
           const latest = i === recent.length - 1;
           dot.className = 'tm-dot ' + (strum.result === 'ontime' ? 'good' : 'bad') + (latest ? ' latest' : '');
-          dot.style.left = clamp(50 + 100 * strum.offset / eighth, 2, 98) + '%';
+          dot.style.left = clamp(50 + 100 * strum.offset / slot, 2, 98) + '%';
           dot.style.opacity = String(0.35 + 0.65 * (i + 1) / recent.length);
           meterEl.appendChild(dot);
         });
@@ -1588,7 +1593,7 @@
       seqEl.innerHTML = '';
       state.prefs.metroSeq.forEach((key, i) => {
         if (i) addSpan('·', 'arrow');
-        addSpan(key);
+        addSpan(chordLabel(key));
       });
       if (state.prefs.metroSeq.length) addSpan('(random order)', 'arrow');
     }
@@ -1641,13 +1646,13 @@
       // with one slot per click (a strum belongs to the nearest click, so even a very late strum
       // counts as late, not as an extra strum between clicks).
       const onTime = Music.drillOnTimeWindow(beatDur);
-      run.strums = strumTimer({ ...run, slotLength: beatDur, expects: new Array(run.rounds * beats).fill('D'), onTime });
+      run.strumTimer = startStrumTimer({ ...run, slotLength: beatDur, expects: new Array(run.rounds * beats).fill('D'), onTime });
       // A chord is heard this long after its click: the phone's sound delay plus the analysis.
-      run.lag = run.strums.soundDelay + LAG;
+      run.lag = run.strumTimer.soundDelay + LAG;
       feedback.reset(beatDur, onTime);
       Engine.samplesUntil = 0; // start the sample stream afresh
       Engine.wantSamples = true;
-      run.timer = startClicks(run);
+      run.clickTimer = startClicks(run);
 
       byId('mBeatDots').innerHTML = '';
       for (let i = 0; i < beats; i++) {
@@ -1665,7 +1670,7 @@
     function draw() {
       if (!run) return;
       // The screen follows the clicks you hear.
-      const { beat, inCountIn, countLeft, slot, beatInBar } = Music.metroPosition({ ...run, time: heardTime(run.strums.soundDelay) });
+      const { beat, inCountIn, countLeft, slot, beatInBar } = Music.metroPosition({ ...run, time: heardTime(run.strumTimer.soundDelay) });
       const chordAt = s => run.order[clamp(s, 0, run.rounds - 1)];
 
       if (inCountIn) {
@@ -1691,8 +1696,8 @@
       [...byId('mBeatDots').children].forEach((dot, i) => dot.classList.toggle('on', beat >= 0 && i === beatInBar));
 
       // Strum timing: strums not heard, and the meter of the last few strums.
-      run.strums.judge(Engine.ctx.currentTime);
-      feedback.update(run.strums.timing);
+      run.strumTimer.judge(Engine.ctx.currentTime);
+      feedback.update(run.strumTimer.timing);
 
       // Mark misses once a slot (plus the delay until its sound is analysed) is over.
       const over = Music.metroSlotsOver({ ...run, time: Engine.ctx.currentTime });
@@ -1713,7 +1718,7 @@
     function onFrame(frame) {
       if (!run || currentTab !== 'drills') return;
       if (frame.samples) {
-        const { delay, strums } = hearStrums(run.strums, frame.samples);
+        const { delay, strums } = hearStrums(run.strumTimer, frame.samples);
         if (delay != null) run.lag = delay + LAG;
         strums.forEach(({ result, offset }) => feedback.show(result, offset));
       }
@@ -1742,7 +1747,7 @@
 
     // The summary of the strum timing on the results screen.
     function renderTiming(finished) {
-      const summary = Music.drillTiming({ slots: finished.strums.timing.slots, beats: finished.beats, order: finished.order });
+      const summary = Music.drillTiming({ slots: finished.strumTimer.timing.slots, beats: finished.beats, order: finished.order });
       const heardAny = summary.total > summary.missed;
       byId('mTiming').hidden = false;
       const percent = Math.round(100 * summary.onTime / Math.max(1, summary.total));
@@ -1754,7 +1759,7 @@
       if (summary.changeOffset != null) parts.push(`First strum after a change: ${describe(summary.changeOffset)} on average`);
       if (summary.otherOffset != null) parts.push(`other strums: ${describe(summary.otherOffset)}`);
       let line = parts.length ? parts.join(' · ') + '.' : '';
-      if (summary.hardest) line += ` Hardest change: ${summary.hardest.from} → ${summary.hardest.to} (about ${Math.round(summary.hardest.offset * 1000)} ms late).`;
+      if (summary.hardest) line += ` Hardest change: ${chordLabel(summary.hardest.from)} → ${chordLabel(summary.hardest.to)} (about ${Math.round(summary.hardest.offset * 1000)} ms late).`;
       byId('mChangeLine').textContent = line;
       byId('mChangeLine').hidden = !line;
 
@@ -1770,7 +1775,7 @@
 
     // ---- results
     function finish() {
-      run.strums.judge(Infinity); // the last strums get a verdict too
+      run.strumTimer.judge(Infinity); // the last strums get a verdict too
       const finished = run;
       halt();
       lastRecorder = finished.recorder ? { recorder: finished.recorder, finished } : null;
@@ -1782,7 +1787,7 @@
       if (isBest) state.metro[finished.key] = { score, of: finished.rounds, at: Date.now() };
       const timing = renderTiming(finished);
       const onTimeText = timing.total > timing.missed ? `, ${Math.round(100 * timing.onTime / timing.total)}% on time` : '';
-      addRecent(`Metronome ${finished.key} BPM: ${score}/${finished.rounds}${onTimeText}`);
+      addRecent(`Metronome ${drillLabel(finished.key)}: ${score}/${finished.rounds}${onTimeText}`);
       save();
 
       byId('mScore').textContent = score;
@@ -1804,7 +1809,7 @@
     // Ends the drill in progress: timers off, nothing saved, screens unchanged.
     function halt() {
       if (!run) return;
-      clearInterval(run.timer);
+      clearInterval(run.clickTimer);
       cancelAnimationFrame(run.raf);
       Engine.wantSamples = false;
       run = null;
@@ -2649,7 +2654,7 @@
       };
       run.start = run.t0 + countIn * beatDur;
       const onTime = Music.drillOnTimeWindow(beatDur);
-      run.strums = strumTimer({ ...run, slotLength: beatDur, expects: Songs.expectedStrums(slots), onTime });
+      run.strumTimer = startStrumTimer({ ...run, slotLength: beatDur, expects: Songs.expectedStrums(slots), onTime });
       recordAsked();
       feedback.reset(beatDur, onTime);
       Engine.samplesUntil = 0; // start the sample stream afresh
@@ -2661,19 +2666,19 @@
       byId('gRunPattern').textContent = song.pattern ? `Song pattern: ${Strum.patternLabel(song.pattern)} (strum once per beat here)` : '';
       byId('gRunCapo').hidden = !song.capo;
       byId('gRunCapo').textContent = `Capo on fret ${song.capo}`;
-      run.timer = startClicks({ ...run, total: countIn + run.totalBeats });
+      run.clickTimer = startClicks({ ...run, total: countIn + run.totalBeats });
       panel('run');
       window.scrollTo(0, 0);
       run.raf = requestAnimationFrame(draw);
     }
 
     // The slot whose sound is being analysed at `time` (allowing for sound delay and analysis).
-    const slotOfSound = time => Songs.slotAt(run.slots, (time - run.strums.soundDelay - LAG - run.start) / run.beatDur);
+    const slotOfSound = time => Songs.slotAt(run.slots, (time - run.strumTimer.soundDelay - LAG - run.start) / run.beatDur);
 
     function draw() {
       if (!run) return;
       const now = Engine.ctx.currentTime;
-      const beat = (heardTime(run.strums.soundDelay) - run.start) / run.beatDur; // follows the clicks you hear
+      const beat = (heardTime(run.strumTimer.soundDelay) - run.start) / run.beatDur; // follows the clicks you hear
       const slot = Math.min(Songs.slotAt(run.slots, beat), run.slots.length - 1);
       if (slot !== run.shown) {
         run.shown = slot;
@@ -2688,8 +2693,8 @@
       const beatInBar = Math.floor(Math.max(0, beat + run.countIn)) % run.beats;
       [...byId('gBeatDots').children].forEach((dot, i) => dot.classList.toggle('on', i === beatInBar));
 
-      run.strums.judge(now);
-      feedback.update(run.strums.timing);
+      run.strumTimer.judge(now);
+      feedback.update(run.strumTimer.timing);
 
       // Chords whose time is over without a clean strum.
       const over = Math.max(0, slotOfSound(now));
@@ -2770,7 +2775,7 @@
       if (!run || currentTab !== 'drills') return;
       if (frame.samples) {
         // Strumming on through a rest or between the beats isn't a mistake here.
-        hearStrums(run.strums, frame.samples).strums.filter(strum => strum.result !== 'extra')
+        hearStrums(run.strumTimer, frame.samples).strums.filter(strum => strum.result !== 'extra')
           .forEach(({ result, offset }) => feedback.show(result, offset));
       }
       recording.add(frame.samples);
@@ -2798,12 +2803,12 @@
     // isn't kept for comparison.
     function finish(stopped = false) {
       const over = clamp(slotOfSound(Engine.ctx.currentTime), 0, run.slots.length);
-      run.strums.judge(stopped ? Engine.ctx.currentTime : Infinity);
+      run.strumTimer.judge(stopped ? Engine.ctx.currentTime : Infinity);
       const finished = run;
       halt();
       const { song, bpm } = finished;
       const slots = finished.slots.slice(0, over);
-      const summary = Songs.songSummary({ slots, results: finished.results, strums: finished.strums.timing.slots });
+      const summary = Songs.songSummary({ slots, results: finished.results, strums: finished.strumTimer.timing.slots });
       const previous = lastRun(song.id, finished.part);
       if (!stopped) {
         const runs = state.songRuns[song.id] || (state.songRuns[song.id] = []);
@@ -3057,7 +3062,7 @@
     // Ends the play-along: timers off, nothing saved, screens unchanged.
     function halt() {
       if (!run) return;
-      clearInterval(run.timer);
+      clearInterval(run.clickTimer);
       cancelAnimationFrame(run.raf);
       Engine.wantSamples = false;
       recording.event('chord', { key: null }); // nothing asked for any more
@@ -3229,13 +3234,13 @@
       // One slot per eighth note. The timing check has none to judge: it measures the delay from
       // your strums, not from the clicks (which the mic can't hear with headphones).
       const slotCount = kind === 'play' ? run.bars * SLOTS : 0;
-      run.strums = strumTimer({
+      run.strumTimer = startStrumTimer({
         t0: run.t0, beatDur: beat, beats: 4, countIn: COUNT_IN_BEATS, slotLength: eighth,
         expects: Array.from({ length: slotCount }, (_, i) => pattern[i % SLOTS]),
         measureDelay: kind === 'play',
       });
       Engine.samplesUntil = 0; // start the sample stream afresh
-      run.timer = startClicks({ t0: run.t0, beatDur: beat, beats: 4, total: run.totalBeats });
+      run.clickTimer = startClicks({ t0: run.t0, beatDur: beat, beats: 4, total: run.totalBeats });
 
       const isCalib = kind === 'calib';
       byId('sgRunHint').hidden = !isCalib;
@@ -3250,7 +3255,7 @@
     function draw() {
       if (!run) return;
       const now = Engine.ctx.currentTime; // for judging: strums are timed on this clock
-      const heard = heardTime(run.kind === 'calib' ? state.prefs.strumLatency : run.strums.soundDelay); // for the screen
+      const heard = heardTime(run.kind === 'calib' ? state.prefs.strumLatency : run.strumTimer.soundDelay); // for the screen
       if (run.capture && run.capture.screenLead.length < 3000) run.capture.screenLead.push(+(now - heard).toFixed(4));
       const screen = Music.strumScreen({ ...run, countIn: COUNT_IN_BEATS, time: heard });
       if (screen.countLeft) {
@@ -3276,11 +3281,11 @@
       const bar = screen.bar;
       byId('sgProgress').textContent = `Bar ${bar + 1} of ${run.bars}`;
 
-      run.strums.judge(now);
-      feedback.update(run.strums.timing);
+      run.strumTimer.judge(now);
+      feedback.update(run.strumTimer.timing);
 
       run.cells.forEach((cell, i) => {
-        const slot = run.strums.timing.slots[bar * SLOTS + i];
+        const slot = run.strumTimer.timing.slots[bar * SLOTS + i];
         const current = bar * SLOTS + i === slotNow ? 'cur' : '';
         cell.className = slotClass(slot.expect, i, [slot.result, current].filter(Boolean).join(' '));
         cell.querySelector('.note').textContent = SLOT_NOTES[slot.result] || NBSP;
@@ -3290,7 +3295,7 @@
     function onFrame(frame) {
       if (!run || currentTab !== 'strum' || !frame.samples) return;
       captureAudio(frame.samples.data, frame.samples.endTime);
-      const { delay, onsets, strums } = hearStrums(run.strums, frame.samples);
+      const { delay, onsets, strums } = hearStrums(run.strumTimer, frame.samples);
       if (delay != null) run.latencyFrom = 'clicks';
       onsets.forEach(({ time, db, rise, weak }) => {
         if (run.capture) run.capture.onsets.push({ time, db, rise, weak });
@@ -3335,12 +3340,12 @@
         totalBeats: finished.totalBeats,
         beat: finished.beat,
         eighth: finished.eighth,
-        latency: finished.strums.soundDelay,
+        latency: finished.strumTimer.soundDelay,
         latencyFrom: finished.latencyFrom,
-        countInClicks: finished.strums.clicks.map(({ time, freq, delay }) => ({ time, freq, delay })),
+        countInClicks: finished.strumTimer.clicks.map(({ time, freq, delay }) => ({ time, freq, delay })),
         calibOffsets: finished.calibOffsets,
         onsets: capture.onsets,
-        slots: finished.strums.timing.slots.map(({ expect, result, offset }) => ({ expect, result, offset })),
+        slots: finished.strumTimer.timing.slots.map(({ expect, result, offset }) => ({ expect, result, offset })),
         screenLead: capture.screenLead,            // currentTime minus heard time, per screen update
         outputLatency: Engine.ctx.outputLatency || null,
         baseLatency: Engine.ctx.baseLatency || null,
@@ -3368,7 +3373,7 @@
     // ---- results
     let lastFinished = null; // for the debug recording buttons on the result screens
     function finish() {
-      run.strums.judge(Infinity); // the last strums get a verdict too
+      run.strumTimer.judge(Infinity); // the last strums get a verdict too
       const finished = run;
       lastFinished = finished;
       halt();
@@ -3399,7 +3404,7 @@
     }
 
     function finishPlay(finished) {
-      const { slots, extras } = finished.strums.timing;
+      const { slots, extras } = finished.strumTimer.timing;
       const strums = slots.filter(slot => slot.expect !== '-');
       const count = result => strums.filter(slot => slot.result === result).length;
       const onTime = count('ontime');
@@ -3432,7 +3437,7 @@
 
     // Where the sound delay used for judging came from.
     function delayText(finished) {
-      const ms = Math.round(finished.strums.soundDelay * 1000);
+      const ms = Math.round(finished.strumTimer.soundDelay * 1000);
       if (finished.latencyFrom === 'clicks') return `Sound delay ${ms} ms, measured from the count-in clicks.`;
       if (finished.latencyFrom === 'saved') {
         return `The app couldn't hear its count-in clicks (headphones?), so it used the last measured delay (${ms} ms).`;
@@ -3446,7 +3451,7 @@
     // early on the left, late on the right, the blue band is on time), how many were on time,
     // and for empty slots how often the strings were hit. Then the coach's findings.
     function renderCoach(finished) {
-      const coach = Music.strumCoach({ pattern: finished.pattern, eighth: finished.eighth, slots: finished.strums.timing.slots });
+      const coach = Music.strumCoach({ pattern: finished.pattern, eighth: finished.eighth, slots: finished.strumTimer.timing.slots });
       const window = Music.onTimeWindow(finished.eighth);
       const span = finished.eighth / 2; // the track spans ±half an eighth note
       const percent = offset => clamp(50 + 50 * offset / span, 3, 97);
@@ -3509,7 +3514,7 @@
     // Ends the session in progress: timers off, nothing saved, screens unchanged.
     function halt() {
       if (!run) return;
-      clearInterval(run.timer);
+      clearInterval(run.clickTimer);
       cancelAnimationFrame(run.raf);
       run = null;
     }
@@ -3829,7 +3834,7 @@
     renderWeakSpots(byId('sWeak'));
 
     const metroRows = Object.entries(state.metro)
-      .map(([seq, entry]) => [`${seq} BPM: ${entry.score}/${entry.of}`, ago(entry.at)]);
+      .map(([key, entry]) => [`${drillLabel(key)}: ${entry.score}/${entry.of}`, ago(entry.at)]);
     renderList(byId('sMetro'), metroRows, 'No metronome drills yet.');
 
     const strumRows = Object.entries(state.strum)

@@ -111,6 +111,9 @@ const twoVerses = parse('title: T\n[Verse]\n| G | D |\n[Verse]\n| C | Am |\n[Cho
 check('two different verses get their own names', Songs.songParts(twoVerses).map(p => [p.name, p.index]), [['Verse', 0], ['Verse 2', 1], ['Chorus', 2]]);
 check('playing the second one plays its own chords', Songs.songSlots(twoVerses, { part: 1 }).map(s => [s.key, s.section]), [['C', 'Verse 2'], ['Am', 'Verse 2']]);
 check('a verse without bars is the first one again', twoVerses.sections[3].bars === twoVerses.sections[0].bars && twoVerses.sections[3].name, 'Verse');
+const partNames = text => Songs.songParts(parse(text)).map(p => p.name);
+check('a "Verse 2" written in the song keeps its name', partNames('title: T\n[Verse]\n| G |\n[Verse]\n| C |\n[Verse 2]\n| D |'), ['Verse', 'Verse 3', 'Verse 2']);
+check('...also when it comes first', partNames('title: T\n[Verse 2]\n| G |\n[Verse]\n| C |\n[Verse]\n| D |\n[Verse]\n| F |'), ['Verse 2', 'Verse', 'Verse 3', 'Verse 4']);
 const writtenOut = parse('title: T\n[Verse]\n| G | D |\n[Chorus]\n| C |\n[verse]\n| G | D |');
 check('a verse written out again is the same verse', Songs.songParts(writtenOut).map(p => p.name), ['Verse', 'Chorus']);
 check('one section, three times (without its own repeat)', Songs.songSlots(song, { part: 0, times: 3 }).map(s => s.key).join(' '), 'G Am D G Am D G Am D');

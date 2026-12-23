@@ -223,20 +223,29 @@
   }
 
   // Gives different sections with the same name their own names ("Verse", "Verse 2"), so each can
-  // be picked and keeps its own results. A section written out again stays the same section.
+  // be picked and keeps its own results. A section written out again stays the same section, and
+  // a "Verse 2" written in the song keeps its name (the unnamed second verse is "Verse 3" then).
   function nameSections(sections) {
-    const named = []; // the different sections so far: { section, name (as written), content }
+    const nameId = (name, section) => `${section.riff ? 'riff' : 'chords'}: ${name.toLowerCase()}`;
+    const taken = new Set(sections.map(section => nameId(section.name, section)));
+    const different = {}; // name id -> its different sections: [{ section, content }]
     sections.forEach(section => {
-      const name = section.name;
+      const { name } = section;
+      const id = nameId(name, section);
       const content = JSON.stringify(section.riff || section.bars);
-      const sameName = named.filter(other => other.name.toLowerCase() === name.toLowerCase() && Boolean(other.section.riff) === Boolean(section.riff));
+      const sameName = different[id] || (different[id] = []);
       const same = sameName.find(other => other.content === content);
       if (same) {
         ({ name: section.name, bars: section.bars, riff: section.riff } = same.section);
         return;
       }
-      if (sameName.length) section.name = `${name} ${sameName.length + 1}`;
-      named.push({ section, name, content });
+      if (sameName.length) {
+        let number = sameName.length + 1;
+        while (taken.has(nameId(`${name} ${number}`, section))) number++;
+        section.name = `${name} ${number}`;
+        taken.add(nameId(section.name, section));
+      }
+      sameName.push({ section, content });
     });
   }
 

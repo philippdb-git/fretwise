@@ -1,8 +1,8 @@
 // Runs every test file: node test/all.js
 const { execFileSync } = require('child_process');
-const path = require('path');
+const fs = require('fs'), path = require('path');
 
-const FILES = ['detect', 'chords', 'pfc', 'replay', 'strum', 'judge', 'timing', 'drill', 'songs', 'riffs', 'progress', 'version'];
+const FILES = fs.readdirSync(__dirname).filter(file => file.endsWith('.test.js')).map(file => file.replace('.test.js', ''));
 let failed = [];
 for (const name of FILES) {
   try {

@@ -30,7 +30,9 @@ be opened through one of these routes.
 
 ### Option A: GitHub Pages (permanent, recommended)
 1. Create a free GitHub account and a new public repository, for example `fretwise`.
-2. Upload all files in this folder except `test/`, `.claude/` and this README if you like.
+2. Upload all files in this folder. `test/`, `tools/` and this README aren't needed on the phone.
+   **Never upload `songs/`, `recordings/` or `.claude/`:** the repository is public, and they hold copyrighted
+   songs, your own recordings and local settings. (With git this is automatic: `.gitignore` leaves them out.)
 3. Go to the repo's Settings → Pages, pick "Deploy from a branch", branch `main`, folder `/`.
 4. After a minute, open `https://<your-user>.github.io/fretwise/` in Chrome on the phone.
 5. Chrome menu (⋮) → **Add to Home screen** (or **Install app**).

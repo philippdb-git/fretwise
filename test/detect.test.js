@@ -48,44 +48,55 @@ const brokenResult = Music.matchChord(Music.chromaFromSpectrum(fftDb(pluck(cBrok
 console.log(`info C with G+e muted -> ok=${brokenResult.ok} missing [${brokenResult.missing}]`);
 
 // ---------------------------------------------------------------- open strings
-// The full shape must pass with spectrum; each muted open string must fail.
+// Whole strums through the app's judge: the full shape must be clean; a muted open string should
+// be caught. Not every one can be: a lower string's overtone may cover its note.
 console.log('\nOpen-string checks');
+function judgeStrum(signal, chord) {
+  const db = fftDb(signal);
+  const chroma = Music.chromaFromSpectrum(db, SR, N);
+  const judge = Music.createStrumJudge();
+  let result;
+  for (let k = 0; k < 12; k++) {
+    result = judge.feed({ loud: true, chroma, spectrum: { db, sampleRate: SR, fftSize: N }, rms: 0.1, dt: 40, sinceOnset: 200 + k * 40, onsetId: 1 }, chord);
+  }
+  return result;
+}
+const problems = result => `missing [${result.missing}] dead [${result.dead.map(d => d.label)}]`;
+const CAUGHT_AT_LEAST = 56; // of 87: as many as when this was written
 let caught = 0, total = 0;
 for (const chord of Music.CHORDS) {
   const play = frets => {
     const notes = frets.map((fret, i) => fret < 0 ? null : Music.STRINGS[i].midi + fret).filter(midi => midi !== null);
-    const db = fftDb(pluck(notes.map(Music.midiToFreq), N, chord.key.length * 7 + 3));
-    return Music.matchChord(Music.chromaFromSpectrum(db, SR, N), chord, { db, sampleRate: SR, fftSize: N });
+    return judgeStrum(pluck(notes.map(Music.midiToFreq), N, chord.key.length * 7 + 3), chord);
   };
   const full = play(chord.frets);
-  if (!full.ok) {
+  if (!full.clean) {
     fail++;
-    console.log(`FAIL ${chord.key} full shape rejected: open missing [${full.openMissing}] missing [${full.missing}]`);
+    console.log(`FAIL ${chord.key} full shape rejected: ${problems(full)}`);
   }
   const perString = [];
   chord.frets.forEach((fret, string) => {
     if (fret !== 0) return;
     total++;
     const muted = play(chord.frets.map((x, i) => i === string ? -1 : x));
-    if (!muted.ok) caught++;
-    perString.push(`${Music.STRING_LABELS[string]}:${muted.ok ? 'MISSED' : 'caught'}`);
+    if (!muted.clean) caught++;
+    perString.push(`${Music.STRING_LABELS[string]}:${muted.clean ? 'MISSED' : 'caught'}`);
   });
-  console.log(`${full.ok ? 'ok  ' : 'FAIL'} ${chord.key.padEnd(6)} ${perString.join('  ') || '(no open strings)'}`);
+  console.log(`${full.clean ? 'ok  ' : 'FAIL'} ${chord.key.padEnd(6)} ${perString.join('  ') || '(no open strings)'}`);
 }
-console.log(`muted open strings caught: ${caught}/${total}`);
+if (caught < CAUGHT_AT_LEAST) fail++;
+console.log(`${caught < CAUGHT_AT_LEAST ? 'FAIL' : 'ok  '} muted open strings caught: ${caught}/${total} (at least ${CAUGHT_AT_LEAST})`);
 
 // ---------------------------------------------------------------- quiet playing
 // The same chords 40 dB softer must still be recognized.
 console.log('\nQuiet strums (-40 dB)');
 let quietFail = 0;
 for (const chord of Music.CHORDS) {
-  const signal = pluck(Music.chordNotesMidi(chord).map(Music.midiToFreq), N, 5).map(v => v * 0.01);
-  const db = fftDb(signal);
-  const result = Music.matchChord(Music.chromaFromSpectrum(db, SR, N), chord, { db, sampleRate: SR, fftSize: N });
-  if (!result.ok) {
+  const result = judgeStrum(pluck(Music.chordNotesMidi(chord).map(Music.midiToFreq), N, 5).map(v => v * 0.01), chord);
+  if (!result.clean) {
     quietFail++;
     fail++;
-    console.log(`FAIL quiet ${chord.key}: missing [${result.missing}] open [${result.openMissing}]`);
+    console.log(`FAIL quiet ${chord.key}: ${problems(result)}`);
   }
 }
 console.log(quietFail ? `${quietFail} quiet chords rejected` : 'all quiet chords recognized');
@@ -190,17 +201,14 @@ function clickInto(out, at, freq, amp) {
 {
   console.log('\nempty-beat judging (D-DU-UDU, eighth 0.25 s, slot 4 = empty beat 3)');
   const expects = 'D-DU-UDU'.split('');
-  const judge = (time, weak) => Music.judgeStrums({ onsets: [time], weak: [weak], expects, start: 0, eighth: 0.25, latency: 0 });
+  const judge = time => Music.judgeStrums({ onsets: [time], expects, start: 0, slotLength: 0.25, soundDelay: 0 });
   const cases = [
-    ['weak, 15 ms after the click on beat 3', 1.015, true, 0],
-    // With the strings muted nothing rings, so the click itself stands out (not weak): ignored too.
-    ['strong (muted strings), 15 ms after the click on beat 3', 1.015, false, 0],
-    ['strong, 60 ms after the click on beat 3 (a real touch)', 1.06, false, 1],
-    ['weak, 70 ms after the click on beat 3', 1.07, true, 1],
-    ['weak, on the empty "&" after 1', 0.265, true, 1],
+    ['15 ms after the click on beat 3', 1.015, 0],
+    ['60 ms after the click on beat 3 (a real touch)', 1.06, 1],
+    ['on the empty "&" after 1 (no click there)', 0.265, 1],
   ];
-  for (const [name, time, weak, expectExtras] of cases) {
-    const extras = judge(time, weak).extras;
+  for (const [name, time, expectExtras] of cases) {
+    const extras = judge(time).extras;
     const ok = extras === expectExtras;
     if (!ok) fail++;
     console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}: ${extras} extra`);

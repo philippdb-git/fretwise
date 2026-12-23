@@ -102,8 +102,8 @@ function replay(file) {
     onsets: heard.map(h => h.time),
     expects: info.slots.map(slot => slot.expect),
     start: info.start,
-    eighth: info.eighth,
-    latency,
+    slotLength: info.eighth,
+    soundDelay: latency,
   });
   const expectedStrums = info.slots.filter(slot => slot.expect !== '-').length;
   const replayFound = replay.slots.filter(slot => slot.expect !== '-' && slot.result !== 'miss').length;

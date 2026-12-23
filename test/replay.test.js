@@ -13,7 +13,12 @@ function check(name, ok, detail = '') {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok ? '' : ' ' + detail}`);
 }
 
-const rec = name => readWav(path.join(__dirname, '..', 'recordings', name));
+const RECORDINGS = path.join(__dirname, '..', 'recordings');
+if (!fs.existsSync(path.join(RECORDINGS, 'D_clean_1.wav'))) {
+  console.log('skipped: needs the real takes in recordings/ (not in git)');
+  process.exit(0);
+}
+const rec = name => readWav(path.join(RECORDINGS, name));
 const d = rec('D_clean_1.wav'), g = rec('G_clean_1.wav');
 const rate = d.rate;
 const gap = Math.round(1.5 * rate); // a pause between the chords, as when changing

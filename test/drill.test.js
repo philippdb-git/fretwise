@@ -128,7 +128,7 @@ function drill(offsetAt, { beats = 4, rounds = 16, order } = {}) {
       if (offset != null) onsets.push(START + (c * beats + b) * BEAT + offset + LAT);
     }
   }
-  const judged = Music.judgeStrums({ onsets, expects: new Array(rounds * beats).fill('D'), start: START, eighth: BEAT, latency: LAT });
+  const judged = Music.judgeStrums({ onsets, expects: new Array(rounds * beats).fill('D'), start: START, slotLength: BEAT, soundDelay: LAT });
   return Music.drillTiming({ slots: judged.slots, beats, order });
 }
 const texts = summary => summary.findings.map(f => f.text);
@@ -212,7 +212,7 @@ check('nothing heard: no strums on time, all missed', (s => [s.onTime, s.missed]
   // Lenient timing (v31): the drill's on-time window is ±150 ms at slow tempos.
   check('drill window: ±150 ms at 60 BPM, a quarter beat at 150 BPM', [Music.drillOnTimeWindow(1), Music.drillOnTimeWindow(0.4)], [0.15, 0.1]);
   const onsets = [10.12 + 0.13, 11.12 - 0.12, 12.12 + 0.2];
-  const judged = Music.judgeStrums({ onsets, expects: ['D', 'D', 'D'], start: 10, eighth: 1, latency: 0.12, onTime: Music.drillOnTimeWindow(1) });
+  const judged = Music.judgeStrums({ onsets, expects: ['D', 'D', 'D'], start: 10, slotLength: 1, soundDelay: 0.12, onTime: Music.drillOnTimeWindow(1) });
   check('130 ms late and 120 ms early count as on time, 200 ms late does not', judged.slots.map(s => s.result), ['ontime', 'ontime', 'late']);
   const slight = drill((c, b) => (c > 0 && b === 0 ? 0.06 : 0));
   check('change strums 60 ms late: not worth a finding any more', slight.findings, []);

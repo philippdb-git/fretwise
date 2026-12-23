@@ -1,7 +1,7 @@
 // Raises the app's version by one everywhere it is written, then checks that all places agree:
 //   node tools/release.js
 // The number is repeated on purpose: it is how the page notices files of another version (see
-// the version guard in index.html), so app.js must hold its own copy instead of asking the page.
+// the version guard in app.js), so app.js must hold its own copy instead of asking the page.
 const fs = require('fs'), path = require('path');
 const { execFileSync } = require('child_process');
 

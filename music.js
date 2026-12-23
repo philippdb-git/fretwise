@@ -15,6 +15,7 @@
 //  11. Session timing: the phone's sound delay, drill and strumming screens
 //  12. Hints: what to fix when a chord isn't clean
 //  13. Strum timing in the metronome drill: summary and findings
+//  14. Perfect Fast Changes: grading the first strum, summary and tips
 (function (root) {
   'use strict';
 
@@ -417,41 +418,6 @@
     return bandPeakDb(db, sampleRate, fftSize, freq) - localFloorDb(db, sampleRate, fftSize, freq);
   }
 
-  // Checks each open string of the shape at its exact pitch (octave matters, unlike chroma).
-  // Tuned to be forgiving with real guitars and phone mics:
-  // - A string counts as ringing when its pitch stands out as a clear peak above the
-  //   nearby spectrum (phone mics hear little of the low E's 82 Hz, so absolute level
-  //   against the loudest note is not used).
-  // - A "covered" string (a lower note in the chord has an overtone at the same pitch,
-  //   e.g. the open high E over a fretted E in C) cannot be told apart reliably; it is
-  //   only flagged when it is far quieter than that lower note.
-  const OPEN_STRING_MIN_PROMINENCE_DB = 12;
-  const COVERED_MAX_DROP_DB = 15;
-  // Overtones that land exactly on another note: octave, octave + fifth, two octaves.
-  const OVERTONE_SEMITONES = [12, 19, 24];
-
-  function openStringCheck(spectrum, chord) {
-    const { db, sampleRate, fftSize } = spectrum;
-    const playedMidi = chord.frets.map((fret, string) => (fret < 0 ? null : STRINGS[string].midi + fret));
-    const results = [];
-    chord.frets.forEach((fret, string) => {
-      if (fret !== 0) return;
-      const midi = STRINGS[string].midi;
-      const freq = midiToFreq(midi);
-      const level = bandPeakDb(db, sampleRate, fftSize, freq);
-      const prominence = level - localFloorDb(db, sampleRate, fftSize, freq);
-      let ok = prominence >= OPEN_STRING_MIN_PROMINENCE_DB;
-
-      const coveredBy = playedMidi.filter(lowerMidi => lowerMidi !== null && OVERTONE_SEMITONES.includes(midi - lowerMidi));
-      for (const lowerMidi of coveredBy) {
-        const lowerLevel = bandPeakDb(db, sampleRate, fftSize, midiToFreq(lowerMidi));
-        if (level < lowerLevel - COVERED_MAX_DROP_DB) ok = false;
-      }
-      results.push({ string, label: STRING_LABELS[string], ok });
-    });
-    return results;
-  }
-
   // Muted strings (x) that must stay silent, and how the app checks them.
   // - A muted string is checked at its open note, unless that note (in any octave) is in the
   //   chord: then its ringing can't be told apart from the chord (the low E in C, the A string
@@ -573,8 +539,8 @@
   const MISSING_NOTE_LEVEL = 0.18; // a shape note below this (chroma, 0..1) counts as missing
 
   // Lenient check: is the target chord the best (or near-best) explanation?
-  // With `spectrum` ({db, sampleRate, fftSize}) every open string is also required.
-  function matchChord(chroma, chord, spectrum) {
+  // Whether every string rings is judged separately (see createStrumJudge).
+  function matchChord(chroma, chord) {
     // Against the chord's full notes, or only the notes the shape plays, whichever fits
     // better: shapes that leave a note out (C7 without G, G/F# without B) aren't penalized.
     const shapePcs = [...new Set(chordNotesMidi(chord).map(pitchClass))];
@@ -591,18 +557,10 @@
       .filter(tone => chroma[tone] < MISSING_NOTE_LEVEL)
       .map(tone => NOTE_NAMES[tone]);
 
-    let openMissing = [];
-    if (spectrum) {
-      openMissing = openStringCheck(spectrum, chord)
-        .filter(result => !result.ok)
-        .map(result => result.label);
-    }
-
     const ok = score >= MIN_CHORD_SCORE
       && score >= best.score - BEST_SCORE_MARGIN
-      && missing.length === 0
-      && openMissing.length === 0;
-    return { ok, score, heard: best.name, missing, openMissing };
+      && missing.length === 0;
+    return { ok, score, heard: best.name, missing };
   }
 
   // ======================================================================
@@ -882,8 +840,9 @@
   // 30 ms when they play the click (echo cancellation). When the level comes back it looks
   // like a jump against "before", although nothing was played. Onsets that don't also jump
   // above the "earlier" level are marked `weak`. Many real strums are weak too (the chord
-  // still rings from the last strum), so this alone means little: judgeStrums only uses it
-  // for an empty beat right where its click is heard (see CLICK_DIP_FROM).
+  // still rings from the last strum), so this alone means little and nothing is judged by it:
+  // it is only kept in debug recordings and shown by tools/strum_replay.js. What the click can
+  // sound like is handled in judgeStrums (see CLICK_DIP_FROM).
   const ONSET_EARLIER_FROM = 21;
   const ONSET_EARLIER_TO = 40;
   const ONSET_RISE_DB = 5.5;      // energy jump that counts as a new strum (tuned on real phone
@@ -1132,7 +1091,7 @@
   function drillOnTimeWindow(beatDur) {
     return Math.min(0.15, beatDur * 0.25);
   }
-  function classifyOffset(offset, eighth, window = onTimeWindow(eighth)) {
+  function classifyOffset(offset, slotLength, window = onTimeWindow(slotLength)) {
     if (Math.abs(offset) <= window) return 'ontime';
     return offset < 0 ? 'early' : 'late';
   }
@@ -1143,10 +1102,10 @@
   // Seconds after a slot (plus the delay) before a strum that wasn't heard counts as missed.
   const STRUM_MISS_GRACE = 0.3;
 
-  // Time after an onset in which the detector reports no new one: 0.6 of an eighth note,
-  // so a slow strum isn't counted twice but the next eighth note is never swallowed.
-  function strumRefractory(eighth) {
-    return Math.min(0.3, Math.max(0.09, eighth * 0.6));
+  // Time after an onset in which the detector reports no new one: 0.6 of a slot (an eighth note
+  // or a beat), so a slow strum isn't counted twice but the next one is never swallowed.
+  function strumRefractory(slotLength) {
+    return Math.min(0.3, Math.max(0.09, slotLength * 0.6));
   }
 
   // An onset on an empty beat (the click still plays there) this close after its click is
@@ -1158,28 +1117,29 @@
   const CLICK_DIP_FROM = -0.01;
   const CLICK_DIP_TO = 0.04;
 
-  // Matches the strums heard to the pattern's slots and judges them. Used by the strumming
-  // tab and by tools/strum_replay.js, so both judge the same way.
+  // Matches the strums heard to the slots and judges them. Used by every mode with clicks (see
+  // createStrumTimer) and by tools/strum_replay.js, so all judge the same way.
   //   onsets:  times of the strums heard (AudioContext seconds), in order
   //   expects: one character per slot of the whole session ('D', 'U' or '-')
-  //   start:   time of slot 0; eighth: slot length; latency: sound delay taken off every strum
+  //   start:   time of slot 0; slotLength (s): an eighth note in the strumming tab, a beat in the
+  //            metronome drill and songs; soundDelay: taken off every strum
   //   now:     current time, for marking strums not heard (Infinity at the end of a session)
-  //   onTime:  optional on-time window (s), default onTimeWindow(eighth)
+  //   onTime:  optional on-time window (s), default onTimeWindow(slotLength)
   // A strum belongs to the nearest slot. A strum on an empty slot is extra. When two strums
   // land on one slot, the one closer to the beat counts and the other is extra (lenient: an
   // early graze of the strings doesn't spoil the strum that was on time).
   // Returns { slots: [{expect, result, offset}], judged: [{result, offset}] for each strum
   // inside the session (in order; offset null for extras), extras, misses }.
-  function judgeStrums({ onsets, expects, start, eighth, latency, now = Infinity, onTime }) {
+  function judgeStrums({ onsets, expects, start, slotLength, soundDelay, now = Infinity, onTime }) {
     const slots = expects.map(expect => ({ expect, result: null, offset: 0, strum: -1 }));
     const judged = onsets.map(() => null);
     let extras = 0;
     onsets.forEach((time, k) => {
-      const position = (time - latency - start) / eighth;
+      const position = (time - soundDelay - start) / slotLength;
       const index = Math.round(position);
       if (index < 0 || index >= slots.length) return; // count-in or after the end
       const slot = slots[index];
-      const offset = (position - index) * eighth;
+      const offset = (position - index) * slotLength;
       if (slot.expect === '-') {
         if (index % 2 === 0 && offset > CLICK_DIP_FROM && offset < CLICK_DIP_TO) return;
         slot.result = 'extra';
@@ -1197,13 +1157,13 @@
       }
       slot.strum = k;
       slot.offset = offset;
-      slot.result = classifyOffset(offset, eighth, onTime);
+      slot.result = classifyOffset(offset, slotLength, onTime);
       judged[k] = { result: slot.result, offset };
     });
     let misses = 0;
     slots.forEach((slot, i) => {
       if (slot.expect === '-' || slot.result) return;
-      if (now > start + (i + 0.5) * eighth + latency + STRUM_MISS_GRACE) {
+      if (now > start + (i + 0.5) * slotLength + soundDelay + STRUM_MISS_GRACE) {
         slot.result = 'miss';
         misses++;
       }
@@ -1235,7 +1195,7 @@
       // From scratch every time, so the results stay right when the delay is measured after
       // the first strums.
       judge(now) {
-        timer.timing = judgeStrums({ onsets: heard, expects, start, eighth: slotLength, latency: timer.soundDelay, now, onTime });
+        timer.timing = judgeStrums({ onsets: heard, expects, start, slotLength, soundDelay: timer.soundDelay, now, onTime });
       },
       feed(samples, endTime, now) {
         const delay = listener.feed(samples, endTime);
@@ -1661,6 +1621,61 @@
     return agreeing.reduce((sum, d) => sum + d, 0) / agreeing.length;
   }
 
+  // Measures the phone's sound delay from the count-in clicks it plays (metronome drill,
+  // songs and strumming tab): keeps the last 2 s of mic audio and finds each click in it once the stretch
+  // after the click has arrived. The stretch ends before the next click, so delays up to almost
+  // one beat (at most MAX_SOUND_DELAY) work.
+  //   add(time, freq): a click played at AudioContext time `time`
+  //   feed(samples, endTime): new mic samples ending at endTime; returns the delay once, when the
+  //     last click was checked and enough clicks agree (clickDelayFrom), else null
+  //   clicks: [{time, freq, delay (s, or null if not heard), done}] (for debug recordings)
+  const CLICK_RING_SECONDS = 2;
+  function createClickListener(sampleRate, beatDur) {
+    const ring = new Float32Array(Math.round(CLICK_RING_SECONDS * sampleRate));
+    let count = 0;          // samples written so far
+    let endTime = 0;        // AudioContext time of the newest sample
+    let finished = false;
+    const clicks = [];
+    const listen = Math.min(MAX_SOUND_DELAY, beatDur - 0.03);
+
+    // Recent audio from time `from` to `to`, or null if it isn't all there.
+    function recall(from, to) {
+      const first = count - Math.round((endTime - from) * sampleRate);
+      const length = Math.round((to - from) * sampleRate);
+      if (first < Math.max(0, count - ring.length) || first + length > count) return null;
+      const out = new Float32Array(length);
+      for (let i = 0; i < length; i++) out[i] = ring[(first + i) % ring.length];
+      return out;
+    }
+
+    return {
+      clicks,
+      add(time, freq) {
+        clicks.push({ time, freq, delay: null, done: false });
+      },
+      feed(data, end) {
+        if (finished) return null;
+        for (let i = 0; i < data.length; i++) ring[(count + i) % ring.length] = data[i];
+        count += data.length;
+        endTime = end;
+        let checked = false;
+        clicks.forEach(click => {
+          if (click.done || endTime < click.time + listen) return;
+          click.done = true;
+          checked = true;
+          const from = click.time - 0.02;
+          const audio = recall(from, click.time + listen);
+          if (!audio) return;
+          const start = findToneStart(audio, sampleRate, click.freq);
+          if (start != null) click.delay = from + start / sampleRate - click.time;
+        });
+        if (!checked || !clicks.every(click => click.done)) return null;
+        finished = true;
+        return clickDelayFrom(clicks.map(click => click.delay));
+      },
+    };
+  }
+
   // The timing check: strums on 8 clicks, each `offset` seconds after its click (null = not
   // heard). Returns { ok, heard, latency, uneven } or { ok: false, reason: 'few' | 'odd' }.
   const CALIB_MIN_STRUMS = 5;  // strums needed for a usable timing check
@@ -1721,7 +1736,7 @@
     const played = chord.frets.map((fret, string) => (fret >= 0 ? string : null)).filter(string => string !== null);
     const bassLabel = STRING_LABELS[played[0]];
     const sentences = ringing.map(r => {
-      const name = r.label === 'low E' || r.label === 'high E' ? `The ${r.label} string` : `The ${r.label} string`;
+      const name = `The ${r.label} string`;
       if (r.belowBass) {
         const bassNote = NOTE_NAMES[pitchClass(STRINGS[played[0]].midi + chord.frets[played[0]])];
         const fix = r.mute && r.mute.by === 'lean'
@@ -1750,61 +1765,6 @@
     if (result.ringing && result.ringing.length) return muteHint(result.ringing, chord);
     if (result.dead && result.dead.length) return stringHint(result.dead, chord);
     return null;
-  }
-
-  // Measures the phone's sound delay from the count-in clicks it plays (metronome drill and
-  // strumming tab): keeps the last 2 s of mic audio and finds each click in it once the stretch
-  // after the click has arrived. The stretch ends before the next click, so delays up to almost
-  // one beat (at most MAX_SOUND_DELAY) work.
-  //   add(time, freq): a click played at AudioContext time `time`
-  //   feed(samples, endTime): new mic samples ending at endTime; returns the delay once, when the
-  //     last click was checked and enough clicks agree (clickDelayFrom), else null
-  //   clicks: [{time, freq, delay (s, or null if not heard), done}] (for debug recordings)
-  const CLICK_RING_SECONDS = 2;
-  function createClickListener(sampleRate, beatDur) {
-    const ring = new Float32Array(Math.round(CLICK_RING_SECONDS * sampleRate));
-    let count = 0;          // samples written so far
-    let endTime = 0;        // AudioContext time of the newest sample
-    let finished = false;
-    const clicks = [];
-    const listen = Math.min(MAX_SOUND_DELAY, beatDur - 0.03);
-
-    // Recent audio from time `from` to `to`, or null if it isn't all there.
-    function recall(from, to) {
-      const first = count - Math.round((endTime - from) * sampleRate);
-      const length = Math.round((to - from) * sampleRate);
-      if (first < Math.max(0, count - ring.length) || first + length > count) return null;
-      const out = new Float32Array(length);
-      for (let i = 0; i < length; i++) out[i] = ring[(first + i) % ring.length];
-      return out;
-    }
-
-    return {
-      clicks,
-      add(time, freq) {
-        clicks.push({ time, freq, delay: null, done: false });
-      },
-      feed(data, end) {
-        if (finished) return null;
-        for (let i = 0; i < data.length; i++) ring[(count + i) % ring.length] = data[i];
-        count += data.length;
-        endTime = end;
-        let checked = false;
-        clicks.forEach(click => {
-          if (click.done || endTime < click.time + listen) return;
-          click.done = true;
-          checked = true;
-          const from = click.time - 0.02;
-          const audio = recall(from, click.time + listen);
-          if (!audio) return;
-          const start = findToneStart(audio, sampleRate, click.freq);
-          if (start != null) click.delay = from + start / sampleRate - click.time;
-        });
-        if (!checked || !clicks.every(click => click.done)) return null;
-        finished = true;
-        return clickDelayFrom(clicks.map(click => click.delay));
-      },
-    };
   }
 
   // ======================================================================

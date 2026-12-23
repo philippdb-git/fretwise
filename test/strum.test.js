@@ -31,7 +31,7 @@ const E = 0.5, START = 10, LAT = 0.15;
 // A strum `offset` seconds off slot i, as heard (sound delay added).
 const at = (i, offset = 0) => START + i * E + offset + LAT;
 const judge = (expects, onsets, extra = {}) =>
-  Music.judgeStrums({ onsets, expects: expects.split(''), start: START, eighth: E, latency: LAT, ...extra });
+  Music.judgeStrums({ onsets, expects: expects.split(''), start: START, slotLength: E, soundDelay: LAT, ...extra });
 const results = outcome => outcome.slots.map(slot => slot.result);
 
 {
