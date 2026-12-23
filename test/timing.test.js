@@ -78,7 +78,7 @@ console.log('\nHeard time (what the screen follows)');
 
 // ---------------------------------------------------------------- metronome drill
 console.log('\nMetronome drill (60 BPM, 4 beats per chord, 4-beat count-in, 8 chords, first beat at 10 s)');
-const drill = { t0: 10, beatDur: 1, countIn: 4, beats: 4, rounds: 8, lag: 0.3 };
+const drill = { t0: 10, beatDur: 1, countIn: 4, beats: 4, rounds: 8 };
 const pos = time => Music.metroPosition({ ...drill, time });
 check('before the first click is heard: "Get ready… 4", not 5', [pos(9.7).inCountIn, pos(9.7).countLeft], [true, 4]);
 check('on the first count-in beat: 4 to go', [pos(10).countLeft, pos(10).beatInBar], [4, 0]);
@@ -93,18 +93,6 @@ check('before the first beat no beat dot is lit (beat < 0)', pos(9.7).beat < 0, 
   const shown = Music.heardTimeFrom({ currentTime: 10.0, outputLatency: 282, baseLatency: 0, stamp: null, perfNow: 0, measuredDelay: 0.15 });
   check('the "Get ready… 286" case now counts normally', pos(shown).countLeft <= 5, true);
 }
-const soundSlot = time => Music.metroSlotOfSound({ ...drill, time });
-check('sound during the count-in belongs to no chord', soundSlot(13.5), -1);
-check('sound is matched to its chord after the delay: just before chord 1', soundSlot(14.2), -1);
-check('sound of chord 1', soundSlot(14.4), 0);
-check('sound of chord 2 arrives after chord 2 started', soundSlot(18.1), 0);
-check('sound of chord 2', soundSlot(18.4), 1);
-check('sound after the last chord belongs to none', soundSlot(47), -1);
-const over = time => Music.metroSlotsOver({ ...drill, time });
-check('no chord over during the count-in', over(12), 0);
-check('chord 1 not over until its sound was analysed', over(18.2), 0);
-check('chord 1 over after that', over(18.31), 1);
-check('all 8 over at the end, never more', [over(46.4), over(100)], [8, 8]);
 
 // ---------------------------------------------------------------- strumming screen
 console.log('\nStrumming screen (60 BPM: beat 1 s, eighth 0.5 s, first slot at 14 s, 2 bars)');

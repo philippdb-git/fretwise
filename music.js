@@ -12,7 +12,7 @@
 //   8. Strumming coach: findings and tips from one session
 //   9. Chord changes: which changes are common in songs, for picking the next chord
 //  10. Practice streak and minutes played per day (the Progress tab)
-//  11. Session timing: the phone's sound delay, drill and strumming screens
+//  11. Session timing: the phone's sound delay, drill and strumming screens, chords in time
 //  12. Hints: what to fix when a chord isn't clean
 //  13. Strum timing in the metronome drill: summary and findings
 //  14. Perfect Fast Changes: grading the first strum, summary and tips
@@ -1538,7 +1538,7 @@
   }
 
   // ======================================================================
-  // 11. Session timing: the phone's sound delay, drill and strumming screens
+  // 11. Session timing: the phone's sound delay, drill and strumming screens, chords in time
   // ======================================================================
   //
   // Pure functions for the timing the app's screens use, so the tests can check them with
@@ -1598,20 +1598,61 @@
     return { beat, inCountIn, countLeft, slot, beatInBar };
   }
 
-  // The chord slot a sound analysed at `time` belongs to, allowing for `lag` (sound delay plus
-  // analysis), or -1 during the count-in or after the last chord.
-  function metroSlotOfSound({ time, lag, t0, beatDur, countIn, beats, rounds }) {
-    const beat = (time - lag - t0) / beatDur - countIn;
+  // A run through chords over the clicks (metronome drill, songs) is a list of slots, one per
+  // chord: { key (null = a rest), start, beats }, counted in beats from the end of the count-in.
+
+  // Index of the slot at `beat`: -1 before the first one, slots.length after the last one.
+  function slotAt(slots, beat) {
     if (beat < 0) return -1;
-    const slot = Math.floor(beat / beats);
-    return slot < rounds ? slot : -1;
+    const index = slots.findIndex(slot => beat < slot.start + slot.beats);
+    return index < 0 ? slots.length : index;
   }
 
-  // How many chord slots are over at `time` (their sound analysed too, see metroSlotOfSound):
-  // a slot still without a clean chord then counts as missed.
-  function metroSlotsOver({ time, lag, t0, beatDur, countIn, beats, rounds }) {
-    const beat = (time - lag - t0) / beatDur - countIn;
-    return Math.max(0, Math.min(rounds, Math.floor(beat / beats)));
+  // Judges for every slot whether its chord was played clean while it was its turn.
+  //   chords: key -> the chord to listen for (songs: with the capo); start: time of beat 0
+  //   judge: a strum judge (see createStrumJudge), reset for every slot
+  // `delay` is how far the analysed sound is behind the click it belongs to (s): the phone's
+  // sound delay plus the analysis. It is passed in anew every time, as the drill measures it
+  // while it runs.
+  //   results: per slot true (clean), false (its time is over) or null (open, or a rest)
+  //   slotOfSound(time, delay): the slot that a sound analysed at `time` belongs to
+  //   feed(frame, delay): returns null when no chord is being listened for (count-in, rest,
+  //     already clean, the end), else { slot, key, chord, first (the slot's first frame), clean }
+  //   close(time, delay): counts slots whose time is over as missed; returns the new ones
+  function createSlotJudge({ slots, chords, start, beatDur, judge }) {
+    const results = slots.map(() => null);
+    let current = -1; // slot the judge is listening for
+    const slotOfSound = (time, delay) => slotAt(slots, (time - delay - start) / beatDur);
+    return {
+      results,
+      slotOfSound,
+      feed(frame, delay) {
+        const slot = slotOfSound(frame.time, delay);
+        if (slot < 0 || slot >= slots.length || results[slot] !== null || !slots[slot].key) return null;
+        const first = slot !== current;
+        if (first) {
+          current = slot;
+          judge.reset();
+        }
+        const { key } = slots[slot];
+        const result = judge.feed(frame, chords[key]);
+        const clean = Boolean(result && result.clean);
+        if (clean) {
+          results[slot] = true;
+          judge.reset();
+        }
+        return { slot, key, chord: chords[key], first, clean };
+      },
+      close(time, delay) {
+        const missed = [];
+        for (let slot = 0; slot < slotOfSound(time, delay); slot++) {
+          if (results[slot] !== null || !slots[slot].key) continue;
+          results[slot] = false;
+          missed.push(slot);
+        }
+        return missed;
+      },
+    };
   }
 
   // What the strumming screen shows at heard time `time`: the count-in beats still to come
@@ -2148,8 +2189,8 @@
   const api = {
     median, upperMedian, STROKE_NAMES, changeWeight, pickNextChord,
     DAILY_GOAL_MINUTES, dayString, shiftDay, currentStreak, bestStreak, countPlayedMinute,
-    saneDelay, soundDelayFrom, heardTimeFrom, TYPICAL_MIC_DELAY, metroPosition, metroSlotOfSound,
-    metroSlotsOver, strumScreen, clickDelayFrom, calibrationResult, noteHint, stringHint, drillTiming,
+    saneDelay, soundDelayFrom, heardTimeFrom, TYPICAL_MIC_DELAY, metroPosition, slotAt,
+    createSlotJudge, strumScreen, clickDelayFrom, calibrationResult, noteHint, stringHint, drillTiming,
     createClickListener, createSampleStream, CHORD_GROUPS, soundName, mutedStringChecks, coveredStrings, unjudgedNote,
     MUTED_RING_DB, muteHint, stringsHint,
     gradeFirstStrum, createChangeGrader, pfcSummary, pfcStringTip,

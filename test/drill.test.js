@@ -2,6 +2,7 @@
 //
 // Music.createClickListener measures the phone's sound delay from the count-in clicks;
 // Music.createStrumTimer hears and judges the strums over the clicks (drill, songs, Strum tab);
+// Music.createSlotJudge decides whose turn a chord is and whether it was clean (drill, songs);
 // Music.drillTiming sums up the strum timing around the chord changes.
 const Music = require('../music.js');
 const { SR, pluck } = require('./signal.js');
@@ -216,6 +217,65 @@ check('nothing heard: no strums on time, all missed', (s => [s.onTime, s.missed]
   check('130 ms late and 120 ms early count as on time, 200 ms late does not', judged.slots.map(s => s.result), ['ontime', 'ontime', 'late']);
   const slight = drill((c, b) => (c > 0 && b === 0 ? 0.06 : 0));
   check('change strums 60 ms late: not worth a finding any more', slight.findings, []);
+}
+
+// ---------------------------------------------------------------- chords in time
+// 60 BPM, first chord at 14 s, the sound 0.3 s behind: G for 4 beats, D for 2, a rest for 2, G for 4.
+console.log('\nChords in time (drill and songs)');
+{
+  const SLOTS = [{ key: 'G', start: 0, beats: 4 }, { key: 'D', start: 4, beats: 2 }, { key: null, start: 6, beats: 2 }, { key: 'G', start: 8, beats: 4 }];
+  const CHORDS = { G: { name: 'the G to hear' }, D: { name: 'the D to hear' } };
+  const DELAY = 0.3;
+  // A strum judge that calls everything clean from `cleanFrom` on, and notes what it was asked.
+  const setUp = (cleanFrom = Infinity) => {
+    const log = [];
+    const judge = {
+      reset: () => log.push('reset'),
+      feed: (frame, chord) => {
+        log.push(chord.name);
+        return frame.quiet ? null : { clean: frame.time >= cleanFrom };
+      },
+    };
+    return { log, slotJudge: Music.createSlotJudge({ slots: SLOTS, chords: CHORDS, start: 14, beatDur: 1, judge }) };
+  };
+  const at = (slotJudge, time, extra) => {
+    const heard = slotJudge.feed({ time, ...extra }, DELAY);
+    return heard && [heard.slot, heard.key, heard.first, heard.clean];
+  };
+
+  const { slotJudge: turns, log } = setUp();
+  check('count-in: nothing to judge', at(turns, 13.5), null);
+  check('just before the first chord, allowing for the delay', at(turns, 14.2), null);
+  check('the first chord starts', at(turns, 14.4), [0, 'G', true, false]);
+  check('...and goes on', at(turns, 15), [0, 'G', false, false]);
+  check('quiet: not clean', at(turns, 15.1, { quiet: true }), [0, 'G', false, false]);
+  check('its sound still arrives after the next chord began', at(turns, 18.2), [0, 'G', false, false]);
+  check('the next chord', at(turns, 18.4), [1, 'D', true, false]);
+  check('a rest: nothing to judge', at(turns, 20.5), null);
+  check('the last chord', at(turns, 22.4), [3, 'G', true, false]);
+  check('after the end: nothing to judge', at(turns, 26.4), null);
+  check('the judge starts afresh for every chord and hears the right one', log,
+    ['reset', 'the G to hear', 'the G to hear', 'the G to hear', 'the G to hear', 'reset', 'the D to hear', 'reset', 'the G to hear']);
+
+  const { slotJudge: played, log: playedLog } = setUp(15);
+  at(played, 14.5);
+  check('a clean strum', at(played, 15), [0, 'G', false, true]);
+  check('...is counted once: the rest of the slot is not judged', at(played, 16), null);
+  check('...and its ringing strum is dropped', playedLog, ['reset', 'the G to hear', 'the G to hear', 'reset']);
+  check('results so far', played.results, [true, null, null, null]);
+
+  const { slotJudge: late } = setUp(18.4);
+  check('a longer delay counts the same moment for the chord before', late.feed({ time: 18.4 }, 0.5).slot, 0);
+
+  const { slotJudge: missed } = setUp();
+  check('nothing missed during the count-in', missed.close(12, DELAY), []);
+  check('a chord is open until its sound was analysed', missed.close(18.2, DELAY), []);
+  check('then it counts as missed, once', [missed.close(18.31, DELAY), missed.close(18.5, DELAY)], [[0], []]);
+  check('a rest is never missed', [missed.close(100, DELAY), missed.results], [[1, 3], [false, false, null, false]]);
+  check('a missed chord is not judged any more', at(missed, 15), null);
+  const { slotJudge: good } = setUp(0);
+  at(good, 14.4);
+  check('a clean chord is not missed later', [good.close(100, DELAY), good.results], [[1, 3], [true, false, null, false]]);
 }
 
 console.log(`\n${fail ? fail + ' failures' : 'all passed'}`);

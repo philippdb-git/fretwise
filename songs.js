@@ -353,14 +353,6 @@
 
   const totalBeats = slots => (slots.length ? slots[slots.length - 1].start + slots[slots.length - 1].beats : 0);
 
-  // Index of the slot sounding at `beat` (0 = first beat after the count-in): -1 before, and
-  // slots.length after the end.
-  function slotAt(slots, beat) {
-    if (beat < 0) return -1;
-    const index = slots.findIndex(slot => beat < slot.start + slot.beats);
-    return index < 0 ? slots.length : index;
-  }
-
   // The stretch of one chord that slot `index` belongs to, across bar lines: { start, beats }.
   function chordStretch(slots, index) {
     let first = index, last = index;
@@ -593,7 +585,7 @@ E | . . . . . 3 0 . |`,
 
   const api = {
     SCALES, scale, scaleSong,
-    parseSongs, slug, withId, planImport, songParts, songRiffs, songSlots, totalBeats, slotAt, chordStretch, nextChange, lengthText,
+    parseSongs, slug, withId, planImport, songParts, songRiffs, songSlots, totalBeats, chordStretch, nextChange, lengthText,
     expectedStrums, withCapo, clockText, songSummary, makeBackup, readBackup, EXAMPLES, MIN_BPM, MAX_BPM,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

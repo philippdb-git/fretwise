@@ -117,7 +117,7 @@ check('...also when it comes first', partNames('title: T\n[Verse 2]\n| G |\n[Ver
 const writtenOut = parse('title: T\n[Verse]\n| G | D |\n[Chorus]\n| C |\n[verse]\n| G | D |');
 check('a verse written out again is the same verse', Songs.songParts(writtenOut).map(p => p.name), ['Verse', 'Chorus']);
 check('one section, three times (without its own repeat)', Songs.songSlots(song, { part: 0, times: 3 }).map(s => s.key).join(' '), 'G Am D G Am D G Am D');
-check('which chord at which beat', [-0.5, 0, 3.9, 4, 6.5, 35.9, 36].map(b => Songs.slotAt(slots, b)), [-1, 0, 0, 1, 2, 11, 12]);
+check('which chord at which beat', [-0.5, 0, 3.9, 4, 6.5, 35.9, 36].map(b => Music.slotAt(slots, b)), [-1, 0, 0, 1, 2, 11, 12]);
 const next = i => { const n = Songs.nextChange(slots, i); return n && [n.slot.key, n.beats]; };
 check('the next different chord and how long it lasts', [0, 1, 6, 7, 11].map(next), [['Am', 2], ['D', 2], [null, 4], [null, 4], null]);
 check('the same chord over a bar line is one stretch', [6, 7, 1, 11].map(i => Songs.chordStretch(slots, i)),
