@@ -585,7 +585,14 @@
   // ======================================================================
 
   // Tracks the noise floor, decides when sound is loud enough, and spots new strums.
-  // Call update() once per analysis frame with the frame's RMS level and a timestamp (ms).
+  // Call update() once per analysis frame with the frame's RMS level, a timestamp (ms), the mic
+  // sensitivity and whether the strum detector (createOnsetDetector, with
+  // CHORD_STRUM_REFRACTORY_S) heard a strum since the last frame (`struck`).
+  // Returns { loud, gate, sinceOnset, onsetId, softStrum }. onsetId changes with every strum
+  // that the loudness shows. softStrum: only the strum detector heard one in this frame, a
+  // softer strum over a chord that still rings (in a real recording of 74 such strums the
+  // loudness showed 49, the strum detector all) or just a finger noise. So it doesn't count as
+  // a strum; it only lets the judge check whether a faulty chord was corrected (createStrumJudge).
   // How far above the noise floor sound must be to count as playing (3x RMS = about +10 dB).
   const NOISE_HEADROOM = 3;
   // Lowest threshold in auto mode (RMS 0.0003 = -70 dBFS).
@@ -611,6 +618,9 @@
   // attack compares itself with the level before the strum and would count it twice).
   // 100 ms is well under the closest strums played (eighth notes at 140 BPM: 214 ms).
   const MIN_STRUM_GAP_MS = 100;
+  // createOnsetDetector's `refractory` for the chord screens: one strum across all strings can
+  // get louder string by string for up to 200 ms.
+  const CHORD_STRUM_REFRACTORY_S = 0.2;
 
   function createLevelTracker() {
     // Current noise-floor estimate (RMS). Starts low (-80 dBFS) and is raised by what the
@@ -669,7 +679,7 @@
 
     return {
       get noise() { return noise; },
-      update(rms, now, sens) {
+      update(rms, now, sens, struck = false) {
         if (startedAt === null) startedAt = now;
         const gateLevel = gate(sens);
         const loud = rms > gateLevel;
@@ -683,7 +693,9 @@
         // A strum's attack can be spread over two frames, so also compare with 80 ms ago.
         const rose = rms > prevRms * 2 || rms > prevRms2 * 2.5;
         const suddenJump = rose && rms > strumPeak * 0.5 && now - onsetAt >= MIN_STRUM_GAP_MS;
-        if (loud && (pausedLongEnough || isFirstSound || suddenJump)) {
+        const newStrum = loud && (pausedLongEnough || isFirstSound || suddenJump);
+        const softStrum = loud && !newStrum && struck && now - onsetAt >= MIN_STRUM_GAP_MS;
+        if (newStrum) {
           onsetAt = now;
           onsetId++;
           strumPeak = 0;
@@ -697,7 +709,7 @@
         }
         prevRms2 = prevRms;
         prevRms = rms;
-        return { loud, gate: gateLevel, sinceOnset: loud ? now - onsetAt : 0, onsetId };
+        return { loud, gate: gateLevel, sinceOnset: loud ? now - onsetAt : 0, onsetId, softStrum };
       },
     };
   }
@@ -731,6 +743,8 @@
   const NOTES_HOLD_MS = 250;
   // Frames at least this fraction of the strum's peak level count as its "body".
   const BODY_LEVEL = 0.3;
+  // Once a strum has sounded faulty for this long, a soft strum after it is also judged on its own.
+  const FAULTY_AFTER_MS = 400;
 
   // Prominence of each played string's exact pitch in one spectrum.
   function stringProminences(spectrum, chord) {
@@ -751,14 +765,61 @@
   //   ring at its exact pitch, judged by the median over the body of the strum (frames at
   //   least 30% as loud as the strum's peak), so one loud moment or one dip doesn't decide.
   // - Muted strings: every checkable muted string (mutedStringChecks) must stay quiet.
-  // frame: {loud, chroma, spectrum, rms, dt, sinceOnset, onsetId}
+  // A new strum (onsetId) starts afresh. A soft strum (softStrum) after a faulty one may be the
+  // corrected chord: it is then judged on its own too, next to the whole sound since onsetId,
+  // and one of the two being clean is enough. Not instead of it: starting afresh at every soft
+  // strum cost a quarter of the clean chords in a real strumming pattern, where a strum lasts
+  // only 0.3 s.
+  // frame: {loud, chroma, spectrum, rms, dt, sinceOnset, onsetId, softStrum}
   // feed() returns null while there is nothing to judge (quiet, or still settling), else
   //   { r: matchChord result, notesOk, strings, dead, muted, ringing, enough, clean, bodyMs }.
   //   strings/dead: played strings and those that don't ring; muted/ringing: checked muted
   //   strings and those that ring although they shouldn't.
+  //   Clean only thanks to a soft strum: also corrected, the result of the faulty strum before.
   function createStrumJudge() {
-    let holdMs = 0;          // how long the notes have (mostly) matched
+    const whole = createStrumListener(); // the sound since the strum (onsetId) began
+    const again = createStrumListener(); // the sound since a soft strum after it was faulty
     let lastOnset = -1;      // onsetId of the strum being judged
+    let sinceSoft = null;    // ms since that soft strum (null: none)
+    let latest = null;       // latest result of `again` if there is one, else of `whole`
+
+    const reset = () => {
+      whole.reset();
+      again.reset();
+      sinceSoft = null;
+      latest = null;
+    };
+    const isFaulty = result => Boolean(result) && result.enough && !result.clean && result.bodyMs >= FAULTY_AFTER_MS;
+
+    return {
+      reset,
+      feed(frame, chord) {
+        if (frame.onsetId !== lastOnset) {
+          lastOnset = frame.onsetId;
+          reset();
+        }
+        if (sinceSoft !== null) sinceSoft += frame.dt;
+        if (frame.softStrum && isFaulty(latest)) {
+          again.reset();
+          sinceSoft = 0;
+          latest = null;
+        }
+        if (!frame.loud || !frame.chroma || frame.sinceOnset < SETTLE_MS) return null;
+
+        const result = whole.feed(frame, chord);
+        if (sinceSoft === null) latest = result;
+        if (result.clean || sinceSoft === null || sinceSoft < SETTLE_MS) return result;
+        latest = again.feed(frame, chord);
+        if (latest.clean) return { ...latest, corrected: result };
+        return latest.enough ? latest : result;
+      },
+    };
+  }
+
+  // Collects one stretch of a strum's sound for createStrumJudge, which describes the checks and
+  // the results.
+  function createStrumListener() {
+    let holdMs = 0;          // how long the notes have (mostly) matched
     let bodyMs = 0;          // time spent judging this strum
     let notesOk = false;     // notes matched for long enough at some point
     let peak = 0;            // loudest RMS of this strum so far
@@ -801,13 +862,6 @@
     return {
       reset,
       feed(frame, chord) {
-        if (frame.onsetId !== lastOnset) {
-          lastOnset = frame.onsetId;
-          reset();
-        }
-        const judgeable = frame.loud && frame.chroma && frame.sinceOnset >= SETTLE_MS;
-        if (!judgeable) return null;
-
         bodyMs += frame.dt;
         peak = Math.max(peak, frame.rms);
 
@@ -2043,6 +2097,7 @@
   //   unclean strum that was heard enough is fixed, and one too short to judge stays null.
   function gradeFirstStrum(result, { ended = false } = {}) {
     if (!result) return null;
+    if (result.corrected) return { grade: 'fixed', problems: strumProblems(result.corrected) };
     if (result.clean) return { grade: 'perfect', problems: [] };
     if (!result.enough) return null;
     if (result.bodyMs >= PFC_GRADE_MS || ended) return { grade: 'fixed', problems: strumProblems(result) };
@@ -2196,7 +2251,7 @@
     gradeFirstStrum, createChangeGrader, pfcSummary, pfcStringTip,
     MAX_SOUND_DELAY, STRUM_MISS_GRACE, strumRefractory, judgeStrums, createStrumTimer,
     createOnsetDetector, findToneStart, SLOTS_PER_BAR, COUNT_LABELS, onTimeWindow, drillOnTimeWindow, classifyOffset, strumCoach,
-    createLevelTracker, createStrumJudge, REAL_STRUM_OVER_GATE, SETTLE_MS, STRING_RING_DB, bandPeakDb, localFloorDb,
+    createLevelTracker, CHORD_STRUM_REFRACTORY_S, createStrumJudge, REAL_STRUM_OVER_GATE, SETTLE_MS, STRING_RING_DB, bandPeakDb, localFloorDb,
     NOTE_NAMES, STRINGS, CHORDS, CHORD_BY_KEY, LIBRARY,
     chordTones, midiToFreq, freqToMidi, pitchClass, chordNotesMidi,
     yin, describePitch, chromaFromSpectrum, matchChord, STRING_LABELS,

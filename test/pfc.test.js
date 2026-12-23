@@ -41,7 +41,8 @@ function spectrum(frets) {
   }
   return spectra.get(key);
 }
-// Plays strums ([{ frets, onsetId, ms }]) one after the other against `chordKey`, through a
+// soft: a soft strum (createLevelTracker's softStrum) this long (ms) after the onsetId began.
+// Plays strums ([{ frets, onsetId, ms, soft }]) one after the other against `chordKey`, through a
 // strum judge and a grader started at time 0 with the old chord's strum (onset 1) ringing.
 // Returns { grade (first decided), record (at the first clean frame, or null), cleanAt }.
 function playChange(chordKey, strums) {
@@ -53,7 +54,8 @@ function playChange(chordKey, strums) {
   for (const strum of strums) {
     const { db, chroma } = spectrum(strum.frets);
     for (let t = 0; t <= strum.ms; t += FRAME_MS, now += FRAME_MS) {
-      const frame = { loud: true, chroma, spectrum: { db, sampleRate: SR, fftSize: N }, rms: 0.05, dt: FRAME_MS, sinceOnset: t, onsetId: strum.onsetId };
+      const frame = { loud: true, chroma, spectrum: { db, sampleRate: SR, fftSize: N }, rms: 0.05, dt: FRAME_MS, sinceOnset: t + (strum.soft || 0), onsetId: strum.onsetId };
+      frame.softStrum = Boolean(strum.soft) && t === 0;
       const r = judge.feed(frame, chord);
       if (strum.onsetId === 1) continue; // the old chord still ringing isn't judged
       const g = grader.feed(strum.onsetId, r, now);
@@ -89,6 +91,16 @@ const D = Music.CHORD_BY_KEY.D.frets, G = Music.CHORD_BY_KEY.G.frets;
   const out = playChange('D', [{ frets: dDeadE, onsetId: 2, ms: 520 }, { frets: D, onsetId: 3, ms: 900 }]);
   check('re-strummed before 700 ms: fixed when the next strum starts', out.grade && out.grade.grade, 'fixed');
   check('...high E named', out.grade.problems.map(p => p.label), ['high E']);
+}
+{
+  // The same mistake, corrected with a strum too soft for the loudness to show.
+  const out = playChange('D', [{ frets: [-1, -1, 0, 2, 3, -1], onsetId: 2, ms: 640 }, { frets: D, onsetId: 2, soft: 680, ms: 900 }]);
+  check('corrected with a soft strum: still fixed, not perfect', out.record && out.record.grade, 'fixed');
+}
+{
+  // The old G still rings, and a finger noise sounds like a soft strum: not the first strum.
+  const out = playChange('D', [{ frets: G, onsetId: 1, ms: 600 }, { frets: G, onsetId: 1, soft: 640, ms: 600 }, { frets: D, onsetId: 2, ms: 900 }]);
+  check('a noise while the old chord rings is not graded', out.record && out.record.grade, 'perfect');
 }
 {
   // A tiny first strum (cut off before anything could be judged), then a clean one.

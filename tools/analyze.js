@@ -35,7 +35,7 @@ const RECORDINGS_DIR = path.join(__dirname, '..', 'recordings');
 
 // ---------------------------------------------------------------- analysis
 
-// Runs one take through the same level tracker and strum judge as the app.
+// Runs one take through the same strum detector, level tracker and strum judge as the app.
 // Returns null for files whose name doesn't start with a known chord.
 function analyze(file) {
   const base = path.basename(file, '.wav');
@@ -47,6 +47,8 @@ function analyze(file) {
   const x = stressSignal(raw);
   const hop = Math.round(rate * HOP_MS / 1000);
   const levels = Music.createLevelTracker(), judge = Music.createStrumJudge();
+  const strumDetector = Music.createOnsetDetector(rate, { refractory: Music.CHORD_STRUM_REFRACTORY_S });
+  let fed = 0; // samples the strum detector has heard
   let clean = false, last = null, frames = 0, maxRms = 0, lastOnsetCount = 0;
   const strings = {};   // per played string: prominence samples over settled frames
   const rawFrames = {}; // per played string: [prominence, rms] per settled frame (for --dump)
@@ -57,8 +59,10 @@ function analyze(file) {
     const rms = Math.sqrt(sum / RMS_WINDOW);
     maxRms = Math.max(maxRms, rms);
 
-    const levelInfo = levels.update(rms, t, SENS);
-    const frame = { loud: levelInfo.loud, rms, dt: HOP_MS, sinceOnset: levelInfo.sinceOnset, onsetId: levelInfo.onsetId };
+    const struck = strumDetector.process(x.subarray(fed, end)).length > 0;
+    fed = end;
+    const levelInfo = levels.update(rms, t, SENS, struck);
+    const frame = { loud: levelInfo.loud, rms, dt: HOP_MS, sinceOnset: levelInfo.sinceOnset, onsetId: levelInfo.onsetId, softStrum: levelInfo.softStrum };
     if (levelInfo.loud) {
       const db = spectrumDb(x, end);
       frame.chroma = Music.chromaFromSpectrum(db, rate, N);

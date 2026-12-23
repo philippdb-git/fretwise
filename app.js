@@ -29,7 +29,7 @@
   const NBSP = '\u00a0';
   // Shown in session recordings, so a replay knows which version judged them. Raised by
   // tools/release.js, together with sw.js and index.html.
-  const APP_VERSION = 'v48';
+  const APP_VERSION = 'v49';
 
   // The page and the scripts must be of the same version: an old index.html from the browser's
   // cache lacks elements this script needs. Then fetch the new page and load again, once.
@@ -179,8 +179,8 @@
     timeBuf: null, freqBuf: null, listeners: new Set(),
     mode: 'pitch', // 'pitch' (tuner), 'chroma' (chords, drills) or 'samples' (strumming, riffs)
     sampleStream: null, // the raw samples without gaps or repeats (Music.createSampleStream)
+    strumDetector: null, // hears new strums for `levels` in 'chroma' mode (Music.createOnsetDetector)
     micSettings: null,  // what the browser says it does with the mic's sound, for recordings
-    wantSamples: false, // also hand out raw samples in 'chroma' mode (strum timing in the metronome drill and songs)
     last: 0, wake: null, levels: Music.createLevelTracker(),
 
     ensureCtx() {
@@ -236,6 +236,7 @@
         }
         this.timeBuf = new Float32Array(analyser.fftSize);
         this.sampleStream = Music.createSampleStream(ctx.sampleRate);
+        this.strumDetector = Music.createOnsetDetector(ctx.sampleRate, { refractory: Music.CHORD_STRUM_REFRACTORY_S });
         this.freqBuf = new Float32Array(analyser.frequencyBinCount);
         this.running = true;
         this.loop();
@@ -278,9 +279,9 @@
     },
 
     // Analyses the latest audio and sends one frame to every listener.
-    // frame: {time, dt, rms, loud, level, sinceOnset, onsetId, gate}
+    // frame: {time, dt, rms, loud, level, sinceOnset, onsetId, softStrum, gate} (see Music.createLevelTracker)
     //        + chroma and spectrum (chords mode) or pitch (tuner mode) when loud,
-    //        + samples: {data, endTime} in 'samples' mode or with wantSamples: every sample since the last frame,
+    //        + samples: {data, endTime} except in tuner mode: every sample since the last frame,
     //          the last one at AudioContext time endTime.
     tick() {
       const now = performance.now();
@@ -295,7 +296,11 @@
       const audioTime = this.ctx.currentTime; // read right after the samples, so both match
 
       const rms = rmsOfLatest(buf, RMS_WINDOW);
-      const levelInfo = this.levels.update(rms, now, micSensitivity());
+      // The analyser holds the newest fftSize samples, ending at about currentTime: take only
+      // the ones not handed out before (all of them after a long gap).
+      const samples = this.mode === 'pitch' ? null : { data: this.sampleStream.next(buf, audioTime), endTime: audioTime };
+      const struck = this.mode === 'chroma' && this.strumDetector.process(samples.data).length > 0;
+      const levelInfo = this.levels.update(rms, now, micSensitivity(), struck);
       const loud = levelInfo.loud;
       const frame = {
         time: audioTime,
@@ -305,6 +310,7 @@
         level: Math.sqrt(clamp(rms / 0.15, 0, 1)), // 0..1 for the level meter (sqrt so quiet sound still shows)
         sinceOnset: levelInfo.sinceOnset,
         onsetId: levelInfo.onsetId,
+        softStrum: levelInfo.softStrum,
         gate: levelInfo.gate,
       };
 
@@ -316,12 +322,7 @@
       if (loud && this.mode === 'pitch') {
         frame.pitch = Music.yin(buf.subarray(buf.length - PITCH_WINDOW), sampleRate);
       }
-      // Raw samples: for strum timing, and for session recordings (detection details on).
-      if (this.mode === 'samples' || this.wantSamples || (state.prefs.showDetail && this.mode === 'chroma')) {
-        // The analyser holds the newest fftSize samples, ending at about currentTime. Hand out
-        // only the ones not handed out before (all of them after a long gap).
-        frame.samples = { data: this.sampleStream.next(buf, audioTime), endTime: audioTime };
-      }
+      if (samples) frame.samples = samples;
 
       byId('levelBar').style.width = (frame.level * 100).toFixed(0) + '%';
       this.listeners.forEach(listener => listener(frame));
@@ -1700,8 +1701,6 @@
       const onTime = Music.drillOnTimeWindow(beatDur);
       run.strumTimer = startStrumTimer({ ...run, slotLength: beatDur, expects: new Array(run.rounds * beats).fill('D'), onTime });
       feedback.reset(beatDur, onTime);
-      Engine.sampleStream.reset();
-      Engine.wantSamples = true;
       run.clickTimer = startClicks(run);
 
       byId('mBeatDots').innerHTML = '';
@@ -1837,7 +1836,6 @@
       if (!run) return;
       clearInterval(run.clickTimer);
       cancelAnimationFrame(run.raf);
-      Engine.wantSamples = false;
       run = null;
     }
 
@@ -2681,8 +2679,6 @@
       run.strumTimer = startStrumTimer({ ...run, slotLength: beatDur, expects: Songs.expectedStrums(slots), onTime });
       recording.startOver();
       feedback.reset(beatDur, onTime);
-      Engine.sampleStream.reset();
-      Engine.wantSamples = true;
 
       byId('gBeatDots').innerHTML = '';
       for (let i = 0; i < run.beats; i++) byId('gBeatDots').appendChild(element('div', 'beat' + (i === 0 ? ' first' : '')));
@@ -3068,7 +3064,6 @@
       if (!run) return;
       clearInterval(run.clickTimer);
       cancelAnimationFrame(run.raf);
-      Engine.wantSamples = false;
       recording.event('chord', { key: null }); // nothing asked for any more
       run = null;
     }

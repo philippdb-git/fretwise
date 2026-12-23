@@ -6,8 +6,8 @@
 // heard, with an extra "fwdb" chunk (JSON) holding which chord was expected when ('chord'
 // events) and the app's verdict for every strum.
 //
-// This runs the audio through the same level tracker and strum judge as the app, frame by
-// frame (one every 40 ms, FFT 16384), and prints every strum:
+// This runs the audio through the same strum detector, level tracker and strum judge as the
+// app, frame by frame (one every 40 ms, FFT 16384), and prints every strum:
 //   time · expected chord · replay verdict · the app's verdict · notes heard (score, missing)
 //   · every string's prominence (dB, needs STRING_RING_DB) · muted strings (dB, ring from
 //   MUTED_RING_DB) · loudness against the threshold
@@ -48,6 +48,8 @@ function replay(file) {
   console.log(describeMic(info));
 
   const levels = Music.createLevelTracker();
+  const strumDetector = Music.createOnsetDetector(rate, { refractory: Music.CHORD_STRUM_REFRACTORY_S });
+  let fed = 0; // samples the strum detector has heard
   const judge = Music.createStrumJudge();
   const hop = Math.round(rate * HOP_MS / 1000);
   const strums = []; // {onsetId, start, chord, last, peak, gate}
@@ -60,8 +62,10 @@ function replay(file) {
     const audioTime = timeOf(end);
     const { key, capo } = expectedAt(audioTime);
     const chord = key ? withCapo(Music.CHORD_BY_KEY[key], capo || info.capo || 0) : null; // songs can have a capo
-    const level = levels.update(rms, t, sens);
-    const frame = { loud: level.loud, rms, dt: HOP_MS, sinceOnset: level.sinceOnset, onsetId: level.onsetId, gate: level.gate };
+    const struck = strumDetector.process(x.subarray(fed, end)).length > 0;
+    fed = end;
+    const level = levels.update(rms, t, sens, struck);
+    const frame = { loud: level.loud, rms, dt: HOP_MS, sinceOnset: level.sinceOnset, onsetId: level.onsetId, softStrum: level.softStrum, gate: level.gate };
     if (level.loud && chord) {
       const db = spectrumDb(x, end);
       frame.chroma = Music.chromaFromSpectrum(db, rate, N);
@@ -85,14 +89,17 @@ function replay(file) {
     }
   }
 
-  // The app's verdict for a strum: its logged strum that ended soonest after this one began.
-  const appStrums = info.strums || [];
+  // The app's verdict for a strum. The app logs a strum when it ends, so each logged strum
+  // belongs to the last one of that chord that began clearly before.
+  const LOGGED_AFTER_S = 0.2;
+  const appVerdicts = new Map(); // strum -> any of its logged strums clean?
+  (info.strums || []).forEach(logged => {
+    const strum = strums.filter(one => one.chord === logged.chord && one.start <= logged.t - LOGGED_AFTER_S).pop();
+    if (strum) appVerdicts.set(strum, appVerdicts.get(strum) || logged.clean);
+  });
   const appVerdict = strum => {
-    const next = strums[strums.indexOf(strum) + 1];
-    const until = next ? next.start : Infinity;
-    const logged = appStrums.filter(a => a.chord === strum.chord && a.t >= strum.start && a.t < until + 0.5);
-    if (!logged.length) return null;
-    return logged.some(a => a.clean) ? 'clean' : 'no';
+    if (!appVerdicts.has(strum)) return null;
+    return appVerdicts.get(strum) ? 'clean' : 'no';
   };
 
   const t0 = info.captureStartTime;

@@ -71,6 +71,20 @@ const onsets = frames => new Set(frames.filter(f => f.loud).map(f => f.onsetId))
     onsets(feedLevels(t2, [...strum(0.05, 3), ...strum(0.03, 5)])), 1);
 }
 {
+  // The same soft re-strum, with the strum detector's help (`struck` in the frame it heard it).
+  const levels = [...strum(0.05, 6), ...strum(0.03, 6)];
+  const run = struckAt => {
+    const t = Music.createLevelTracker();
+    return levels.map((rms, i) => t.update(rms, i * FRAME_MS, 'auto', i === struckAt));
+  };
+  const soft = run(6);
+  check('a re-strum only the strum detector hears is a soft strum', soft.map(f => f.softStrum).indexOf(true), 6);
+  check('...reported once, and not as a strum of its own', [soft.filter(f => f.softStrum).length, onsets(soft)], [1, 1]);
+  check('the detector hearing the same attack again is no soft strum', run(1).some(f => f.softStrum), false);
+  check('a strum the loudness shows too is not soft', run(0)[0].softStrum, false);
+  check('nothing counts below the threshold', Music.createLevelTracker().update(0.0001, 0, 'auto', true).softStrum, false);
+}
+{
   const t = Music.createLevelTracker();
   // A quieter strum 2 s after a loud one, still ringing: the remembered peak has faded.
   const out = feedLevels(t, [...strum(0.2, 50), ...strum(0.09, 10)]);
@@ -196,6 +210,36 @@ check('a G judged as C is not clean', last(judgeStrum(Music.createStrumJudge(), 
   judgeStrum(judge, 'C', notesOf('C'), 800);
   const next = judge.feed(chordFrame(notesOf('C'), Music.SETTLE_MS, { onsetId: 2 }), Music.CHORD_BY_KEY.C);
   check('a new strum starts a fresh judgement', [next.notesOk, next.clean, next.bodyMs], [false, false, FRAME_MS]);
+}
+{
+  // Soft strums (softStrum: heard by the strum detector only) every 320 ms, as in a strumming
+  // pattern, for 800 ms, then a corrected or unchanged chord.
+  const deadG = notesOf('C', [-1, 3, 2, -1, 1, 0]);
+  const play = (judge, notes, ms, { from = 0, softEvery = 0, softAt = null } = {}) => {
+    const out = [];
+    for (let t = 0; t <= ms; t += FRAME_MS) {
+      const softStrum = (softEvery > 0 && t > 0 && t % softEvery === 0) || t === softAt;
+      out.push(judge.feed({ ...chordFrame(notes, from + t), softStrum }, Music.CHORD_BY_KEY.C));
+    }
+    return out;
+  };
+  const fast = play(Music.createStrumJudge(), notesOf('C'), 800, { softEvery: 320 });
+  check('fast soft strums of a clean chord add up to a clean one', last(fast).clean, true);
+  check('...as soon as without them', fast.findIndex(r => r && r.clean),
+    judgeStrum(Music.createStrumJudge(), 'C', notesOf('C'), 800).findIndex(r => r && r.clean));
+
+  const fixed = Music.createStrumJudge();
+  check('a faulty strum', last(play(fixed, deadG, 1200)).clean, false);
+  const after = play(fixed, notesOf('C'), 600, { from: 1240, softAt: 0 });
+  const cleanAt = after.findIndex(r => r.clean) * FRAME_MS;
+  check('...corrected with a soft strum is clean', cleanAt > 0, true);
+  check('...once its pick attack settled and it was heard long enough', cleanAt >= Music.SETTLE_MS + 200, true);
+  check('...with the faulty strum still known', after.find(r => r.clean).corrected.dead.map(s => s.label), [Music.STRING_LABELS[3]]);
+
+  const same = Music.createStrumJudge();
+  play(same, deadG, 1200);
+  const still = play(same, deadG, 600, { from: 1240, softAt: 0 });
+  check('...still faulty after the soft strum: not clean', [last(still).clean, last(still).dead.length], [false, 1]);
 }
 check('quiet frames are not judged', judgeStrum(Music.createStrumJudge(), 'C', notesOf('C'), 400, { loud: false }).every(r => r === null), true);
 {
