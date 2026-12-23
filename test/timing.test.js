@@ -116,5 +116,43 @@ check('a slot stays lit until the next one starts (not half an eighth early)', [
 check('second bar', [strumAt(18.2).slot, strumAt(18.2).bar], [8, 1]);
 check('after the end the bar stays the last one', strumAt(30).bar, 1);
 
+console.log('\nSample stream (joining overlapping snapshots)');
+{
+  const RATE = 48000, SIZE = 16384, BLOCK = 128;
+  let seed = 11;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const sound = Float32Array.from({ length: 4 * RATE }, (_, i) => 0.3 * Math.sin(i * 0.0165) * Math.exp(-i / 60000) + 0.002 * (random() - 0.5));
+  // Reads `signal` as the app does, about every 40 ms; skews: how many blocks the clock is off.
+  const read = (signal, skews, stream = Music.createSampleStream(RATE)) => {
+    const parts = [];
+    let first = null, last = 0;
+    for (let at = SIZE; at < signal.length; at += 1920 + Math.floor(random() * 400)) {
+      const end = at - at % BLOCK;
+      const skew = BLOCK * skews[Math.floor(random() * skews.length)];
+      parts.push(stream.next(signal.subarray(end - SIZE, end), (end + skew) / RATE));
+      if (first == null) first = end;
+      last = end;
+    }
+    const out = Float32Array.from(parts.flatMap(part => [...part]));
+    return { out, expected: signal.subarray(first, last), corrected: stream.corrected };
+  };
+  const same = ({ out, expected }) => out.length === expected.length && out.every((v, i) => v === expected[i]);
+  const exact = read(sound, [0]);
+  check('clock and sound agree: the original, nothing corrected', [same(exact), exact.corrected], [true, 0]);
+  const skewed = read(sound, [0, 0, 0, 1, -1, 2, -2]);
+  check('the clock is off by 1-2 blocks now and then: still the original', [same(skewed), skewed.corrected > 10], [true, true]);
+  const silent = read(new Float32Array(2 * RATE), [0]);
+  check('digital silence: as many samples as the clock says', [same(silent), silent.corrected], [true, 0]);
+
+  const stream = Music.createSampleStream(RATE);
+  const snapshot = end => sound.subarray(end - SIZE, end);
+  check('the first snapshot gives no samples', stream.next(snapshot(SIZE), 1).length, 0);
+  check('the same snapshot again gives none', stream.next(snapshot(SIZE), 1).length, 0);
+  check('...even when the clock went on', stream.next(snapshot(SIZE), 1 + BLOCK / RATE).length, 0);
+  check('a pause longer than a snapshot: the whole snapshot', stream.next(snapshot(SIZE * 4), 3).length, SIZE);
+  stream.reset();
+  check('after a reset it starts afresh', stream.next(snapshot(SIZE * 5), 4).length, 0);
+}
+
 console.log(`\n${fail ? fail + ' failures' : 'all passed'}`);
 process.exit(fail ? 1 : 0);

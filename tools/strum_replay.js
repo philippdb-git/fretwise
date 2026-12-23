@@ -16,7 +16,7 @@
 // FRETWISE_OVER_FLOOR_DB and FRETWISE_FLOOR_RISE (dB/s) try other detector settings.
 const path = require('path');
 const Music = require('../music.js');
-const { readWav } = require('./wav.js');
+const { readWav, describeMic } = require('./wav.js');
 
 function readDebugWav(file) {
   const { x, rate, chunks } = readWav(file);
@@ -39,6 +39,7 @@ function replay(file) {
   console.log(`delay used ${ms(info.latency)} ms (${info.latencyFrom})` +
     (latency !== info.latency ? `, re-judging with ${ms(latency)} ms` : '') +
     ` · outputLatency ${ms(info.outputLatency)} · baseLatency ${ms(info.baseLatency)}`);
+  console.log(describeMic(info));
 
   // Count-in clicks, measured again from the audio.
   const listen = Math.min(Music.MAX_SOUND_DELAY, info.beat - 0.03);

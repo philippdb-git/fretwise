@@ -61,9 +61,15 @@ check('Fmaj7: neither the low E nor the A string', unchecked('Fmaj7'), ['low E',
 check('Rock G: the A string is checked', checked('G5-rock'), ['A']);
 check('Weak Finger G: the A string is checked', checked('G-weak'), ['A']);
 check('G/B: the strings below the bass are checked', checked('G/B'), ['low E']);
-check('the note says what can\'t be checked', Music.chordNote(Music.CHORD_BY_KEY.C),
-  'The app can\'t hear whether the low E string is muted here (its note is in the chord).');
-check('...after the chord\'s tip', Music.chordNote(Music.CHORD_BY_KEY['G5-rock']), 'Rock G: finger 2 leans against the A string to mute it');
+check('the note says what can\'t be checked', Music.unjudgedNote(Music.CHORD_BY_KEY.C),
+  'The app can\'t hear whether the low E string is muted here (its note is in the chord). '
+  + 'The app may miss a silent B or high E string, because lower strings cover their sound. Pick them one by one and listen.');
+check('...for a single covered string', Music.unjudgedNote(Music.CHORD_BY_KEY.Dm).endsWith(
+  'The app may miss a silent B string, because a lower string covers its sound. Pick it on its own and listen.'), true);
+check('covered strings', ['C', 'G', 'D', 'Em', 'Am'].map(k => Music.coveredStrings(Music.CHORD_BY_KEY[k]).join(' ')),
+  ['B high E', 'G B high E', 'B', 'D B high E', 'G high E']);
+check('a chord with only covered strings', Music.unjudgedNote(Music.CHORD_BY_KEY['G5-rock']),
+  'The app may miss a silent G, B or high E string, because lower strings cover their sound. Pick them one by one and listen.');
 
 // ---------------------------------------------------------------- judging on synthetic sound
 console.log('\nJudging (synthetic strums)');
@@ -110,6 +116,22 @@ for (const chord of Music.CHORDS) {
 check(`every chord clean as itself (2 strums each)`, cleanCount, Music.CHORDS.length * 2);
 check(`every checkable muted string caught when it rings (${checks} cases)`, caught, checks);
 check(`quiet muted strings stay well under the limit (max ${maxQuiet.toFixed(0)} dB < ${Music.MUTED_RING_DB} - 2)`, maxQuiet < Music.MUTED_RING_DB - 2, true);
+
+// The strings unjudgedNote names must be the ones the judge misses when they are silent.
+{
+  const missed = { covered: 0, other: 0 }, total = { covered: 0, other: 0 };
+  for (const chord of Music.CHORDS) {
+    const covered = Music.coveredStrings(chord);
+    chord.frets.forEach((fret, string) => {
+      if (fret < 0) return;
+      const kind = covered.includes(Music.STRING_LABELS[string]) ? 'covered' : 'other';
+      total[kind]++;
+      if (judge(chord, chord.frets.map((f, i) => (i === string ? -1 : f))).clean) missed[kind]++;
+    });
+  }
+  check(`silent covered strings are nearly all missed (${missed.covered} of ${total.covered})`, missed.covered >= 0.95 * total.covered, true);
+  check(`silent other strings are nearly all caught (${total.other - missed.other} of ${total.other})`, missed.other <= 0.02 * total.other, true);
+}
 
 {
   const rockOpenA = judge(Music.CHORD_BY_KEY['G5-rock'], [3, 0, 0, 0, 3, 3]);
@@ -165,7 +187,7 @@ check('the barre hint works for the shifted shape too', Music.stringHint([{ stri
 check('"Sounds like" compares the sound, not the grip', Music.noteHint({ missing: [], heard: 'G' }, Music.CHORD_BY_KEY['G-big']),
   'Almost. Strum again and let it ring.');
 
-check('two strings that can\'t be checked', Music.chordNote(Music.CHORD_BY_KEY.Fmaj7),
+check('two strings that can\'t be checked', Music.unjudgedNote(Music.CHORD_BY_KEY.Fmaj7),
   'The app can\'t hear whether the low E string and the A string are muted here (their notes are in the chord).');
 check('a muted string between played ones, no mute info', Music.muteHint([ringing(2)], Music.CHORD_BY_KEY.D),
   'The D string is ringing. Let a fretting finger lean lightly against it to mute it.');

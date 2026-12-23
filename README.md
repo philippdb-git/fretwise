@@ -56,7 +56,8 @@ With USB debugging on: `adb reverse tcp:8000 tcp:8000`, then open `http://localh
   fretted strings pressed down properly. The threshold (13 dB, `STRING_RING_DB` in `music.js`)
   leans generous on purpose.
 - Some faults can't be heard reliably: a string whose note a lower string's overtone also produces
-  (for example the open B in Em, or the high E in C) may still pass when muted.
+  (for example the open B in Em, or the high E in C) may still pass when muted. Chord practice names
+  these strings under the chord (`coveredStrings` in `music.js`).
 - If a chord isn't recognized, turn on **Show detection details** in Settings to see what the app hears.
 - After each strumming session a short coach lists up to three findings with a tip each (rushing
   in part of the bar, speeding up, hitting the strings on empty slots, …) and shows the timing per slot.

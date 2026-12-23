@@ -29,7 +29,7 @@
   const NBSP = '\u00a0';
   // Shown in session recordings, so a replay knows which version judged them. Raised by
   // tools/release.js, together with sw.js and index.html.
-  const APP_VERSION = 'v45';
+  const APP_VERSION = 'v46';
 
   // The page and the scripts must be of the same version: an old index.html from the browser's
   // cache lacks elements this script needs. Then fetch the new page and load again, once.
@@ -178,7 +178,8 @@
     ctx: null, analyser: null, stream: null, src: null, running: false,
     timeBuf: null, freqBuf: null, listeners: new Set(),
     mode: 'pitch', // 'pitch' (tuner), 'chroma' (chords, drills) or 'samples' (strumming, riffs)
-    samplesUntil: 0, // AudioContext time up to which raw samples were handed out ('samples' mode)
+    sampleStream: null, // the raw samples without gaps or repeats (Music.createSampleStream)
+    micSettings: null,  // what the browser says it does with the mic's sound, for recordings
     wantSamples: false, // also hand out raw samples in 'chroma' mode (strum timing in the metronome drill and songs)
     last: 0, wake: null, levels: Music.createLevelTracker(),
 
@@ -208,6 +209,8 @@
             audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
           });
           this.stream = stream;
+          const { deviceId, groupId, ...settings } = stream.getAudioTracks()[0].getSettings(); // without the ids
+          this.micSettings = settings;
           // Another app (a call, a voice recorder) can take the mic away.
           stream.getAudioTracks().forEach(track => track.addEventListener('ended', () => {
             if (this.stream !== stream) return;
@@ -232,6 +235,7 @@
           this.src.connect(analyser);
         }
         this.timeBuf = new Float32Array(analyser.fftSize);
+        this.sampleStream = Music.createSampleStream(ctx.sampleRate);
         this.freqBuf = new Float32Array(analyser.frequencyBinCount);
         this.running = true;
         this.loop();
@@ -316,11 +320,7 @@
       if (this.mode === 'samples' || this.wantSamples || (state.prefs.showDetail && this.mode === 'chroma')) {
         // The analyser holds the newest fftSize samples, ending at about currentTime. Hand out
         // only the ones not handed out before (all of them after a long gap).
-        const endTime = audioTime;
-        const fresh = this.samplesUntil ? Math.round((endTime - this.samplesUntil) * sampleRate) : 0;
-        const count = clamp(fresh, 0, buf.length);
-        this.samplesUntil = endTime;
-        frame.samples = { data: buf.slice(buf.length - count), endTime };
+        frame.samples = { data: this.sampleStream.next(buf, audioTime), endTime: audioTime };
       }
 
       byId('levelBar').style.width = (frame.level * 100).toFixed(0) + '%';
@@ -553,9 +553,18 @@
   // Saved as one WAV (16-bit mono) with the details as JSON in an extra "fwdb" chunk, which
   // audio players ignore.
 
-  // A WAV file: 16-bit mono samples (chunks of Int16Array or Float32Array) and `info` as JSON.
+  // How the sound was picked up, saved with every recording: browsers may still process the
+  // mic's sound although the app asks them not to.
+  const micInfo = () => ({
+    settings: Engine.micSettings,
+    browser: navigator.userAgent,
+    corrected: Engine.sampleStream ? Engine.sampleStream.corrected : null, // see Music.createSampleStream
+  });
+
+  // A WAV file: 16-bit mono samples (chunks of Int16Array or Float32Array), with `info` and
+  // micInfo as JSON.
   function wavBlob(sampleRate, info, chunks) {
-    const json = new TextEncoder().encode(JSON.stringify(info));
+    const json = new TextEncoder().encode(JSON.stringify({ ...info, mic: micInfo() }));
     const jsonPadded = json.length + (json.length & 1);
     const samples = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
     const dataBytes = samples * 2;
@@ -1219,7 +1228,8 @@
       recording.event('chord', { key });
       byId('pName').textContent = current.name;
       const gripName = current.chip !== current.name && !(current.note || '').startsWith(current.chip) ? current.chip : '';
-      byId('pNote').textContent = [gripName, Music.chordNote(current)].filter(Boolean).join('. ') || NBSP;
+      byId('pNote').textContent = [gripName, current.note].filter(Boolean).join('. ') || NBSP;
+      byId('pUnjudged').textContent = Music.unjudgedNote(current);
       byId('pDiagram').innerHTML = diagram(current);
       view.setChord(current);
       locked = false;
@@ -1650,7 +1660,7 @@
       // A chord is heard this long after its click: the phone's sound delay plus the analysis.
       run.lag = run.strumTimer.soundDelay + LAG;
       feedback.reset(beatDur, onTime);
-      Engine.samplesUntil = 0; // start the sample stream afresh
+      Engine.sampleStream.reset();
       Engine.wantSamples = true;
       run.clickTimer = startClicks(run);
 
@@ -2657,7 +2667,7 @@
       run.strumTimer = startStrumTimer({ ...run, slotLength: beatDur, expects: Songs.expectedStrums(slots), onTime });
       recordAsked();
       feedback.reset(beatDur, onTime);
-      Engine.samplesUntil = 0; // start the sample stream afresh
+      Engine.sampleStream.reset();
       Engine.wantSamples = true;
 
       byId('gBeatDots').innerHTML = '';
@@ -2940,7 +2950,7 @@
       };
       recordAsked();
       Engine.mode = 'samples'; // the follower does its own analysis
-      Engine.samplesUntil = 0;
+      Engine.sampleStream.reset();
       byId('rCapo').hidden = !song.capo;
       byId('rCapo').textContent = `Capo on fret ${song.capo}`;
       byId('rHeard').textContent = NBSP;
@@ -3239,7 +3249,7 @@
         expects: Array.from({ length: slotCount }, (_, i) => pattern[i % SLOTS]),
         measureDelay: kind === 'play',
       });
-      Engine.samplesUntil = 0; // start the sample stream afresh
+      Engine.sampleStream.reset();
       run.clickTimer = startClicks({ t0: run.t0, beatDur: beat, beats: 4, total: run.totalBeats });
 
       const isCalib = kind === 'calib';

@@ -17,7 +17,7 @@
 const path = require('path');
 const Music = require('../music.js');
 const { withCapo } = require('../songs.js');
-const { readWav } = require('./wav.js');
+const { readWav, describeMic } = require('./wav.js');
 const { N, spectrumDb } = require('./spectrum.js');
 
 const HOP_MS = 40;
@@ -45,6 +45,7 @@ function replay(file) {
   console.log(`\n=== ${path.basename(file)}`);
   console.log(`${info.mode || info.kind} · chords ${info.chords.join(', ')} · ${(x.length / rate).toFixed(1)} s of audio · ` +
     `sensitivity ${sens}${sens !== info.sensitivity ? ` (recorded with ${info.sensitivity})` : ''} · app ${info.appVersion || '?'}`);
+  console.log(describeMic(info));
 
   const levels = Music.createLevelTracker();
   const judge = Music.createStrumJudge();

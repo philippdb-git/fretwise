@@ -5,7 +5,7 @@
 // printed: '✓E3' = right note, '✗G3' = heard a wrong note, '»' = skipped by the player.
 const path = require('path');
 const Riffs = require('../riffs.js');
-const { readWav } = require('./wav.js');
+const { readWav, describeMic } = require('./wav.js');
 
 const FEED_S = 0.02; // samples per call, about as in the app
 
@@ -17,6 +17,7 @@ function replay(file) {
   const end = t0 + x.length / rate;
   const starts = info.events.filter(e => e.type === 'riff' || e.type === 'song');
   console.log(`\n=== ${path.basename(file)} · ${(x.length / rate).toFixed(1)} s · app ${info.appVersion || '?'}`);
+  console.log(describeMic(info));
   starts.forEach((riff, i) => {
     if (riff.type !== 'riff') return;
     const from = Math.max(t0, riff.t), to = i + 1 < starts.length ? starts[i + 1].t : end;

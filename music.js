@@ -37,10 +37,10 @@
     return sorted[Math.floor(sorted.length / 2)];
   }
 
-  // "A", "A and B", "A, B and C".
-  function joinWithAnd(items) {
+  // "A", "A and B", "A, B and C" (or with another word, such as "or").
+  function joinWithAnd(items, word = 'and') {
     if (items.length < 2) return items.join('');
-    return items.slice(0, -1).join(', ') + ' and ' + items[items.length - 1];
+    return items.slice(0, -1).join(', ') + ` ${word} ` + items[items.length - 1];
   }
 
   const STROKE_NAMES = { D: 'down-strum', U: 'up-strum' };
@@ -517,17 +517,34 @@
     }));
   }
 
-  // The chord's tip, plus which muted strings can't be checked.
-  function chordNote(chord) {
+  // Played strings the app can hardly judge: a lower string of the shape has an overtone at the
+  // same pitch (2nd, 3rd or 4th: an octave, an octave and a fifth, two octaves above it), so the
+  // pitch still sounds when the string itself is silent. In Em: D, B and high E. Returns labels.
+  const COVERING_OVERTONES = [12, 19, 24]; // semitones above the lower string's note
+  function coveredStrings(chord) {
+    const midis = chord.frets.map((fret, string) => (fret < 0 ? null : STRINGS[string].midi + fret));
+    return STRING_LABELS.filter((_, string) => midis[string] != null
+      && midis.slice(0, string).some(lower => lower != null && COVERING_OVERTONES.includes(midis[string] - lower)));
+  }
+
+  // Which muted and which played strings of the chord the app can't judge ('' if none).
+  function unjudgedNote(chord) {
     const { unchecked } = mutedStringChecks(chord);
-    const parts = chord.note ? [chord.note] : [];
+    const parts = [];
     if (unchecked.length) {
       const strings = joinWithAnd(unchecked.map(label => `the ${label} string`));
       const verb = unchecked.length > 1 ? 'are' : 'is';
       const tone = unchecked.length > 1 ? 'their notes are' : 'its note is';
       parts.push(`The app can't hear whether ${strings} ${verb} muted here (${tone} in the chord).`);
     }
-    return parts.join('. ').replace(/\.\./g, '.');
+    const covered = coveredStrings(chord);
+    if (covered.length) {
+      const many = covered.length > 1;
+      parts.push(`The app may miss a silent ${joinWithAnd(covered, 'or')} string, because `
+        + `${many ? 'lower strings cover their' : 'a lower string covers its'} sound. `
+        + `Pick ${many ? 'them one by one' : 'it on its own'} and listen.`);
+    }
+    return parts.join(' ');
   }
 
   // ======================================================================
@@ -1676,6 +1693,55 @@
     };
   }
 
+  // Joins the snapshots of the newest sound that the browser hands out (each overlaps the one
+  // before) to one stream in which every sample comes exactly once.
+  // How many samples are new follows from the clock, but clock and snapshot are read one after
+  // the other and can disagree by a few audio blocks of 128 samples. Going by the clock alone,
+  // phone recordings had up to one repeated or skipped block per second. So the end of the last
+  // snapshot is looked up in the new one, starting where the clock expects it.
+  //   next(snapshot, endTime): endTime is the clock (s) read with the snapshot. Returns the new
+  //     samples (none for the first snapshot). Without a match (digital silence, or a pause
+  //     longer than a snapshot) the clock decides.
+  //   corrected: how often the clock was wrong
+  const AUDIO_BLOCK = 128;
+  const STREAM_MATCH = 64;           // samples that must be equal
+  const STREAM_MAX_SHIFT_BLOCKS = 16; // how far around the expected place to look
+  function createSampleStream(sampleRate) {
+    let lastTime = null;
+    let tail = null; // the last samples handed out
+    const stream = {
+      corrected: 0,
+      reset() {
+        lastTime = null;
+        tail = null;
+      },
+      next(snapshot, endTime) {
+        const size = snapshot.length;
+        const endsWithTail = count => {
+          const from = size - count - STREAM_MATCH;
+          return from >= 0 && count >= 0 && tail.every((value, i) => snapshot[from + i] === value);
+        };
+        let fresh = 0;
+        if (lastTime != null) {
+          fresh = Math.min(size, Math.max(0, Math.round((endTime - lastTime) * sampleRate)));
+          if (tail.some(value => value !== tail[0])) {
+            const shifts = [0];
+            for (let k = 1; k <= STREAM_MAX_SHIFT_BLOCKS; k++) shifts.push(k * AUDIO_BLOCK, -k * AUDIO_BLOCK);
+            const shift = shifts.find(s => endsWithTail(fresh + s));
+            if (shift) {
+              fresh += shift;
+              stream.corrected++;
+            }
+          }
+        }
+        lastTime = endTime;
+        tail = snapshot.slice(size - STREAM_MATCH);
+        return snapshot.slice(size - fresh);
+      },
+    };
+    return stream;
+  }
+
   // The timing check: strums on 8 clicks, each `offset` seconds after its click (null = not
   // heard). Returns { ok, heard, latency, uneven } or { ok: false, reason: 'few' | 'odd' }.
   const CALIB_MIN_STRUMS = 5;  // strums needed for a usable timing check
@@ -2084,7 +2150,7 @@
     DAILY_GOAL_MINUTES, dayString, shiftDay, currentStreak, bestStreak, countPlayedMinute,
     saneDelay, soundDelayFrom, heardTimeFrom, TYPICAL_MIC_DELAY, metroPosition, metroSlotOfSound,
     metroSlotsOver, strumScreen, clickDelayFrom, calibrationResult, noteHint, stringHint, drillTiming,
-    createClickListener, CHORD_GROUPS, soundName, mutedStringChecks, chordNote,
+    createClickListener, createSampleStream, CHORD_GROUPS, soundName, mutedStringChecks, coveredStrings, unjudgedNote,
     MUTED_RING_DB, muteHint, stringsHint,
     gradeFirstStrum, createChangeGrader, pfcSummary, pfcStringTip,
     MAX_SOUND_DELAY, STRUM_MISS_GRACE, strumRefractory, judgeStrums, createStrumTimer,

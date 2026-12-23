@@ -23,4 +23,11 @@ function readWav(file) {
   return { x, rate: fmt.rate, chunks };
 }
 
-module.exports = { readWav };
+// One line about how the app picked up the sound (`mic` in the details, since v46).
+function describeMic({ mic }) {
+  if (!mic) return 'mic: not saved (recorded before v46)';
+  const settings = Object.entries(mic.settings || {}).map(([key, value]) => `${key} ${value}`).join(', ');
+  return `mic: ${settings || 'no settings'} · ${mic.browser} · clock corrected ${mic.corrected} times`;
+}
+
+module.exports = { readWav, describeMic };
