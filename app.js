@@ -29,7 +29,7 @@
   const NBSP = '\u00a0';
   // Shown in session recordings, so a replay knows which version judged them. Raised by
   // tools/release.js, together with sw.js and index.html.
-  const APP_VERSION = 'v52';
+  const APP_VERSION = 'v53';
 
   // The page and the scripts must be of the same version: an old index.html from the browser's
   // cache lacks elements this script needs. Then fetch the new page and load again, once.
@@ -1829,6 +1829,7 @@
         resultBox(byId('mDoneResults'), finished.order[i], 'res ' + (ok ? 'ok' : 'miss'));
       });
       panel('done');
+      Engine.stop(); // after panel(), or stopSessions would go back to the setup
     }
 
     // Ends the drill in progress: timers off, nothing saved, screens unchanged.
@@ -1852,7 +1853,10 @@
     }
 
     byId('mStart').addEventListener('click', start);
-    byId('mStop').addEventListener('click', () => stop(true));
+    byId('mStop').addEventListener('click', () => {
+      stop(true);
+      Engine.stop();
+    });
     byId('mAgain').addEventListener('click', () => {
       panel('setup');
       renderSetup();
@@ -2161,6 +2165,7 @@
       byId('oSave').hidden = !lastRecorder;
       if (finished.pfc) {
         finishPfc(finished);
+        Engine.stop();
         return;
       }
       byId('oPfcDone').hidden = true;
@@ -2196,6 +2201,7 @@
 
       byId('oDoneLine').textContent = doneLine(isBest, prev);
       panel('done');
+      Engine.stop();
     }
 
     // ---- perfect fast changes results
@@ -2295,7 +2301,10 @@
     }
 
     byId('oStart').addEventListener('click', start);
-    byId('oStop').addEventListener('click', () => stop(true));
+    byId('oStop').addEventListener('click', () => {
+      stop(true);
+      Engine.stop();
+    });
     byId('oAgain').addEventListener('click', () => {
       panel('setup');
       renderSetup();
@@ -3383,6 +3392,7 @@
       byId('sgCalibDebugSave').hidden = !canSave;
       if (finished.kind === 'calib') finishCalib(finished);
       else finishPlay(finished);
+      Engine.stop();
     }
 
     function finishCalib(finished) {
@@ -3538,7 +3548,10 @@
     byId('sgCalib').addEventListener('click', () => begin('calib'));
     byId('sgCalibAgain').addEventListener('click', () => begin('calib'));
     byId('sgCalibGo').addEventListener('click', () => begin('play'));
-    byId('sgStop').addEventListener('click', () => stop(true));
+    byId('sgStop').addEventListener('click', () => {
+      stop(true);
+      Engine.stop();
+    });
     byId('sgAgain').addEventListener('click', () => begin('play'));
     byId('sgChange').addEventListener('click', () => {
       renderSetup();
