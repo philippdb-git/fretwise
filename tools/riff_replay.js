@@ -1,6 +1,7 @@
 // Replays the riffs in a songs recording: node tools/riff_replay.js <fretwise-songs-*.wav> [...]
 //
-// With "Show detection details" on, Songs saves the last 5 minutes played ("Save recording").
+// With "Show detection details" on, Songs saves the riff played last ("Save recording"; before
+// v48 the last 5 minutes, with several riffs and songs).
 // Every riff in it is run through the same note follower as the app, and both results are
 // printed: '✓E3' = right note, '✗G3' = heard a wrong note, '»' = skipped by the player.
 const path = require('path');

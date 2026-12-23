@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-version="v47">
+<html lang="en" data-version="v48">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=47">
+<link rel="stylesheet" href="app.css?v=48">
 </head>
 <body>
 <header class="topbar">
@@ -68,7 +68,7 @@
         <button class="btn ghost" id="pSkip" type="button">Next chord</button>
       </div>
       <p class="fine" id="pUnjudged"></p>
-      <button class="btn ghost wide" id="pSave" type="button" hidden>Save recording (last 5 minutes)</button>
+      <button class="btn ghost wide" id="pSave" type="button" hidden>Save recording (this session)</button>
     </div>
   </section>
 
@@ -340,7 +340,7 @@ E|-0-3-----|</pre>
         <button class="btn primary wide" id="gAgain" type="button">Again</button>
         <button class="btn ghost wide" id="gToList" type="button">All songs</button>
       </div>
-      <button class="btn ghost wide" id="gSave" type="button" hidden>Save recording (last 5 minutes)</button>
+      <button class="btn ghost wide" id="gSave" type="button" hidden>Save recording (this session)</button>
     </div>
   </section>
 
@@ -472,7 +472,7 @@ E|-0-3-----|</pre>
       <label class="slider"><span>Mic sensitivity (manual)</span><input type="range" id="sSens" min="1" max="10" value="5" disabled></label>
       <p class="fine">Raise it if strums aren't picked up. Lower it if the app reacts to talking or background noise.</p>
       <label class="toggle"><input type="checkbox" id="sDetail"> Show detection details</label>
-      <p class="fine">Shows what the app hears under the chord in Chord practice. Useful when a chord isn't recognized. It also records what the mic hears, so a session where chords weren't recognized can be saved and checked: "Save recording" in Chord practice, Songs and Riffs (the last 5 minutes you played) and on the results screens of the drills and Strumming.</p>
+      <p class="fine">Shows what the app hears under the chord in Chord practice. Useful when a chord isn't recognized. It also records what the mic hears, so a session where chords weren't recognized can be saved and checked: "Save recording" in Chord practice, Songs and Riffs, and on the results screens of the drills and Strumming. A recording holds one session, at most its last 5 minutes. In Chord practice, a new session starts when you start the mic, open the screen or change your chords.</p>
       <h3>Backup</h3>
       <p class="fine">Everything is stored only on this phone. A backup file holds your progress, settings and songs.</p>
       <div class="row start">
@@ -505,10 +505,10 @@ E|-0-3-----|</pre>
 
 <div id="toast" class="toast" role="status" hidden></div>
 
-<script src="music.js?v=47"></script>
-<script src="riffs.js?v=47"></script>
-<script src="songs.js?v=47"></script>
-<script src="app.js?v=47"></script>
+<script src="music.js?v=48"></script>
+<script src="riffs.js?v=48"></script>
+<script src="songs.js?v=48"></script>
+<script src="app.js?v=48"></script>
   <!-- Shown only when app.js didn't run to its end. -->
   <div id="bootError" class="boot-error" hidden>
     <p><b>The app didn't load completely.</b> Your songs and progress are safe on this device.</p>

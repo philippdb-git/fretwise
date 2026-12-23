@@ -29,7 +29,7 @@
   const NBSP = '\u00a0';
   // Shown in session recordings, so a replay knows which version judged them. Raised by
   // tools/release.js, together with sw.js and index.html.
-  const APP_VERSION = 'v47';
+  const APP_VERSION = 'v48';
 
   // The page and the scripts must be of the same version: an old index.html from the browser's
   // cache lacks elements this script needs. Then fetch the new page and load again, once.
@@ -716,14 +716,16 @@
     };
   }
 
-  // "Save recording (last 5 minutes)": records while detection details are on, across chords,
-  // songs and pauses, and `button` saves it at any time.
-  // kind: for the file name; keys(): what was played, for the file name; asked(): events
+  // "Save recording (this session)": records the current session (its last 5 minutes) while
+  // detection details are on, and `button` saves it at any time, until startOver() begins the
+  // next session.
+  // kind: for the file name; keys(): what is played, for the file name; asked(): events
   // ([type, extra]) that say what is being asked for when the recording begins.
   function createRollingRecording(button, { kind, mode, keys, asked }) {
-    let recorder = null;
+    let recorder = null; // null until the session's first sound
+    let played = null;   // keys() of the recorded session
     button.addEventListener('click', () => {
-      if (recorder) recorder.save(kind, keys(), { mode });
+      if (recorder) recorder.save(kind, played, { mode });
       else toast('Nothing recorded yet: start the mic and play.');
     });
     return {
@@ -731,10 +733,12 @@
         if (!state.prefs.showDetail || !frameSamples) return;
         if (!recorder) {
           recorder = createSessionRecorder();
+          played = [...keys()];
           asked().forEach(([type, extra]) => recorder.event(type, extra));
         }
         recorder.add(frameSamples);
       },
+      startOver() { recorder = null; },
       event(type, extra) { if (recorder) recorder.event(type, extra); },
       strum(...args) { if (recorder) recorder.strum(...args); },
       showButton(show = true) { button.hidden = !(show && state.prefs.showDetail); },
@@ -918,7 +922,10 @@
       SongBook.stop();
     }
     if (currentTab === 'strum' && name !== 'strum') Strum.stop(false);
-    if (currentTab === 'chords' && name !== 'chords') Practice.finish();
+    if (currentTab === 'chords' && name !== 'chords') {
+      Practice.finish();
+      Practice.startNewRecording();
+    }
     currentTab = name;
     document.querySelectorAll('.view').forEach(view => { view.hidden = view.dataset.view !== name; });
     document.querySelectorAll('.tabbar button').forEach(button => {
@@ -1191,6 +1198,13 @@
     const view = createChordView({ notes: byId('pNotes'), status: byId('pStatus'), detail: byId('pDetail') });
     let nextTimer = null;     // pending move to the next chord after a clean one
 
+    // A recording holds one session: it ends with leaving the screen, starting the mic again or
+    // choosing other chords.
+    function startNewRecording() {
+      judge.reset(); // a strum still sounding belongs to the session before
+      recording.startOver();
+    }
+
     // ---- chord picker
     function renderPicker() {
       chordChips(byId('pChips'), key => state.prefs.practice.includes(key), toggleChord);
@@ -1207,6 +1221,7 @@
       }
       save();
       renderPicker();
+      startNewRecording();
       if (!list.includes(current.key)) next();
     }
 
@@ -1280,7 +1295,8 @@
     Engine.listeners.add(onFrame);
 
     // The prompt says to start the mic until it runs; update it when the mic turns on or off.
-    micListeners.add(() => {
+    micListeners.add(micState => {
+      if (micState === 'on') startNewRecording();
       const prompting = [STRUM_PROMPT, MIC_PROMPT].includes(byId('pStatus').textContent);
       if (current && !locked && prompting) view.status(Engine.running ? STRUM_PROMPT : MIC_PROMPT);
     });
@@ -1296,6 +1312,7 @@
     };
 
     return {
+      startNewRecording,
       // Called when leaving the tab and when the page is hidden. That can happen several
       // times in one session, so only the clean chords not yet recorded are added, instead
       // of the whole count again.
@@ -2323,7 +2340,7 @@
       }, which);
       recording.showButton(!['list', 'edit', 'import'].includes(which));
     };
-    // The last 5 minutes of playing songs and riffs together, see tools/chord_replay.js and
+    // One recording per song or riff played, see tools/chord_replay.js and
     // tools/riff_replay.js.
     const recording = createRollingRecording(byId('gSave'), {
       kind: 'songs', mode: 'songs',
@@ -2337,7 +2354,6 @@
         : ['riff', { song: riffRun.song.id, name: riffRun.name, midis: riffRun.midis, index: riffRun.index }];
       return [what, ['chord', { key: null }]];
     }
-    const recordAsked = () => askedNow().forEach(event => recording.event(...event));
     const readSong = id => (Songs.scale(id) ? Songs.scaleSong(id) : Songs.parseSongs(state.songs[id].text)[0]);
     const isOn = (which, song) => (which === 'riffs' ? Songs.songRiffs(song).length : Songs.songParts(song).length) > 0;
     const word = () => (shelf === 'riffs' ? 'riff' : 'song');
@@ -2412,7 +2428,10 @@
 
     // ---- one song: its chords, what to play, tempo
     function openSong(id) {
-      if (id !== openId) part = null;
+      if (id !== openId) {
+        part = null;
+        recording.startOver();
+      }
       const song = readSong(id);
       if (!isOn(shelf, song)) setSeg(shelf === 'riffs' ? 'songs' : 'riffs'); // saved under the other section
       openId = id;
@@ -2660,7 +2679,7 @@
       run.slotJudge = Music.createSlotJudge({ slots, chords, start: run.start, beatDur, judge: strumJudge(recording.strum) });
       const onTime = Music.drillOnTimeWindow(beatDur);
       run.strumTimer = startStrumTimer({ ...run, slotLength: beatDur, expects: Songs.expectedStrums(slots), onTime });
-      recordAsked();
+      recording.startOver();
       feedback.reset(beatDur, onTime);
       Engine.sampleStream.reset();
       Engine.wantSamples = true;
@@ -2923,7 +2942,7 @@
         index: 0,      // the note being waited for
         round: 0,
       };
-      recordAsked();
+      recording.startOver();
       Engine.mode = 'samples'; // the follower does its own analysis
       Engine.sampleStream.reset();
       byId('rCapo').hidden = !song.capo;
