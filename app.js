@@ -29,7 +29,7 @@
   const NBSP = '\u00a0';
   // Shown in session recordings, so a replay knows which version judged them. Raised by
   // tools/release.js, together with sw.js and index.html.
-  const APP_VERSION = 'v51';
+  const APP_VERSION = 'v52';
 
   // The page and the scripts must be of the same version: an old index.html from the browser's
   // cache lacks elements this script needs. Then fetch the new page and load again, once.
@@ -2815,6 +2815,7 @@
       save();
       renderDone(summary, finished, previous, stopped);
       panel('done');
+      Engine.stop(); // the song is over; after panel(), or stopSessions would reopen the song
       window.scrollTo(0, 0);
     }
 
@@ -3012,6 +3013,7 @@
       haltRiff();
       if (!summary.notes) {
         openSong(openId);
+        Engine.stop();
         return;
       }
       const { song, name } = finished;
@@ -3024,6 +3026,7 @@
       save();
       renderRiffDone(summary, finished, before);
       panel('riffDone');
+      Engine.stop(); // as after a song
       window.scrollTo(0, 0);
     });
 
@@ -3077,7 +3080,10 @@
       if (!run) return;
       const played = run.slotJudge.results.filter(result => result !== null).length;
       if (played >= STOP_MIN_CHORDS && run.slotJudge.slotOfSound(Engine.ctx.currentTime, chordDelay(run.strumTimer)) >= STOP_MIN_CHORDS) finish(true);
-      else stop();
+      else {
+        stop();
+        Engine.stop();
+      }
     });
     byId('gAgain').addEventListener('click', () => openSong(openId));
     byId('gToList').addEventListener('click', showList);
