@@ -29,7 +29,7 @@
   const NBSP = '\u00a0';
   // Shown in session recordings, so a replay knows which version judged them. Raised by
   // tools/release.js, together with sw.js and index.html.
-  const APP_VERSION = 'v53';
+  const APP_VERSION = 'v54';
 
   // The page and the scripts must be of the same version: an old index.html from the browser's
   // cache lacks elements this script needs. Then fetch the new page and load again, once.
@@ -69,6 +69,7 @@
     songs: {},    // your songs: id -> {text (the song format of songs.js), at, bpm (practice tempo, if changed)}
     songRuns: {}, // latest play-alongs per song: id -> [{at, bpm, part (section or null), clean, total, onTime, strums}]
     riffRuns: {}, // latest riff practice per song: id -> [{at, part (section), notes, rounds, wrong, best (fastest round, s)}]
+    riffRounds: {}, // rounds played in total per riff: id -> {part (section): rounds}
     recent: [],   // latest sessions: [{at, text}], newest first
     played: {},   // minutes played per day: 'YYYY-MM-DD' -> minutes (a strum was heard in them)
     lastPlayedMinute: 0, // the last minute counted (minutes since 1970), so none counts twice
@@ -2395,10 +2396,15 @@
       byId('gEmpty').hidden = songs.length > 0;
     }
 
+    // Rounds of a riff played in total; counted while playing, so stopped ones are in too.
+    const riffRounds = (id, name) => Riffs.roundsPlayed(state.riffRounds[id], state.riffRuns[id], name);
+    const playedText = rounds => (rounds ? `played ${count(rounds, 'time')}` : 'not played yet');
+
     function lastText(id) {
       const last = (state.songRuns[id] || []).slice(-1)[0];
-      const lastRiff = (state.riffRuns[id] || []).slice(-1)[0];
-      if (shelf === 'riffs') return lastRiff ? `last: ${count(lastRiff.rounds, 'round')} played` : 'not played yet';
+      if (shelf === 'riffs') {
+        return playedText(Songs.songRiffs(readSong(id)).reduce((sum, { name }) => sum + riffRounds(id, name), 0));
+      }
       return last ? `last: ${percent(last.clean, last.total)}% clean` : 'not played yet';
     }
 
@@ -2510,7 +2516,8 @@
           const learn = element('button', 'btn primary', `Learn: ${entry.name}`);
           learn.type = 'button';
           learn.addEventListener('click', () => startRiff(entry));
-          row.append(tab, learn);
+          const total = riffRounds(song.id, entry.name);
+          row.append(tab, element('p', 'fine', total ? `Played ${count(total, 'time')} in total.` : 'Not played yet.'), learn);
           shown.add(section.riff);
         } else {
           const bars = element('div', `song-bars per-${barsPerRow(song)}`);
@@ -2561,6 +2568,7 @@
       delete state.songs[openId];
       delete state.songRuns[openId];
       delete state.riffRuns[openId];
+      delete state.riffRounds[openId];
       save();
       showList();
     });
@@ -2978,6 +2986,9 @@
       if (riffRun.index === riffRun.notes.length) {
         riffRun.index = 0;
         riffRun.round++;
+        const { song, name } = riffRun;
+        state.riffRounds[song.id] = { ...state.riffRounds[song.id], [name]: riffRounds(song.id, name) + 1 };
+        save();
       }
       showNote();
     }
@@ -3043,7 +3054,8 @@
       byId('rDoneTitle').textContent = `${song.title}: ${name}`;
       byId('rRounds').textContent = summary.rounds;
       byId('rRoundsUnit').textContent = summary.rounds === 1 ? 'round' : 'rounds';
-      byId('rDoneLine').textContent = `${count(summary.notes, 'note')} right, ${count(summary.wrong, 'wrong note')} on the way.`;
+      byId('rDoneLine').textContent = `${count(summary.notes, 'note')} right, ${count(summary.wrong, 'wrong note')} on the way. ` +
+        `Played ${count(riffRounds(song.id, name), 'time')} in total.`;
       let line = '';
       if (summary.best != null) {
         line = `Fastest round: ${summary.best.toFixed(1)} s.`;

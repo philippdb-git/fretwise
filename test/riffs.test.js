@@ -246,6 +246,10 @@ const skip = index => ({ type: 'skip', index });
 check('a skipped note keeps the rounds in step, but that round is not the fastest',
   (s => [s.notes, s.rounds, s.best])(Riffs.riffSummary([right(1, 0), skip(1), right(2, 2), right(5, 0), right(6, 1), right(8, 2)], 3)), [5, 2, 3]);
 check('one wrong note is no pattern', Riffs.riffSummary([wrong(0), right(1, 0)], 2), { notes: 1, rounds: 0, wrong: 1, best: null, hardest: null });
+const savedRuns = [{ part: 'Riff', rounds: 3 }, { part: 'Outro', rounds: 5 }, { part: 'Riff', rounds: 2 }];
+check('total rounds: the saved total counts', Riffs.roundsPlayed({ Riff: 80 }, savedRuns, 'Riff'), 80);
+check('...without one, the saved runs of that riff are added up', Riffs.roundsPlayed({ Outro: 9 }, savedRuns, 'Riff'), 5);
+check('...never played', Riffs.roundsPlayed(undefined, undefined, 'Riff'), 0);
 check('nothing played', Riffs.riffSummary([], 3), { notes: 0, rounds: 0, wrong: 0, best: null, hardest: null });
 
 console.log(fail ? `\n${fail} checks failed` : '\nall riff checks passed');

@@ -585,7 +585,14 @@
     };
   }
 
-  const api = { isTabLine, looksLikeNotes, isOtherTuning, TUNING_MESSAGE, parseTab, tabLayout, fretRange, noteMidi, midiName, notePlace, createNoteFollower, riffSummary };
+  // How often a riff was played through, ever. `counted`: the saved total ({ name: rounds } of
+  // its song), which older versions didn't keep; then the saved practice runs are added up.
+  function roundsPlayed(counted, runs, name) {
+    if (counted && counted[name] != null) return counted[name];
+    return (runs || []).filter(run => run.part === name).reduce((sum, run) => sum + run.rounds, 0);
+  }
+
+  const api = { isTabLine, looksLikeNotes, isOtherTuning, TUNING_MESSAGE, parseTab, tabLayout, fretRange, noteMidi, midiName, notePlace, createNoteFollower, riffSummary, roundsPlayed };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Riffs = api;
 })(typeof window !== 'undefined' ? window : globalThis);
