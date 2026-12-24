@@ -2170,7 +2170,7 @@
     DAILY_GOAL_MINUTES, dayString, shiftDay, currentStreak, bestStreak, countPlayedMinute,
     saneDelay, soundDelayFrom, heardTimeFrom, TYPICAL_MIC_DELAY, metroPosition, slotAt,
     createSlotJudge, strumScreen, clickDelayFrom, calibrationResult, noteHint, stringHint, drillTiming,
-    createClickListener, createSampleStream, CHORD_GROUPS, soundName, mutedStringChecks, coveredStrings, unjudgedNote,
+    joinWithAnd, createClickListener, createSampleStream, CHORD_GROUPS, soundName, mutedStringChecks, coveredStrings, unjudgedNote,
     MUTED_RING_DB, muteHint, stringsHint,
     gradeFirstStrum, createChangeGrader, pfcSummary, pfcStringTip,
     MAX_SOUND_DELAY, STRUM_MISS_GRACE, strumRefractory, judgeStrums, createStrumTimer,

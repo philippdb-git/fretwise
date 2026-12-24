@@ -53,7 +53,11 @@ check('bends, releases and tied notes are not picked notes', plain(riffOf('G|-7b
 check('tab without a section header', parse('A| 0 2 |').sections[0].name, 'Riff');
 check('counts that do not line up: still fine, only without rhythm', (r => [plain(r), r.timed])(riffOf('  1 2 3 4\nA|-0---2|')), ['A0 A2', false]);
 const mistakes = text => parse(text).errors.map(e => `${e.line}: ${e.message.slice(0, 30)}`);
-check('two notes at once', mistakes('D|-2-|\nA|-2-|'), ['3: Two notes at the same time: th']);
+const picked = riffOf('e|-------|\nB|-1---1-|\nG|-0---0-|\nD|---2---|\nA|3--------|');
+check('notes in one column are one step', [plain(picked), picked.steps], ['A3 G0 B1 D2 G0 B1', [[0], [1, 2], [3], [4, 5]]]);
+check('a two-digit fret above a one-digit one, a column apart', riffOf('B|-10--|\nG|--9--|\nD|----7|').steps, [[0, 1], [2]]);
+check('...together under the counts', (r => [r.timed, r.notes.map(n => n.at)])(riffOf('   1 & 2 &\nB| 1 . 1 . |\nA| 3 . . 3 |')), [true, [0, 0, 1, 1.5]]);
+check('one note at a time: a step per note', riff.steps, [[0], [1], [2], [3], [4], [5], [6]]);
 check('fret too high', mistakes('A|-57-|'), ['2: There is no fret 57.']);
 check('tab without notes', mistakes('A|----|'), ['2: There are no notes in this tab']);
 check('chords and tab in one section', mistakes('[V]\n| G |\nA|-0-|'), ['4: "V" has chords and tab. Put th']);
@@ -94,6 +98,7 @@ check('sixteenths in a row: half a bar per row', [layout(sixteenths), Riffs.tabL
 const waltz = parse('time: 3/4\n    1 e & a 2 e & a 3 e & a\nA | 0 2 . . . . . . 3 . . . |').sections[0].riff;
 check('...in 3/4: two beats and one', Riffs.tabLayout(waltz).map(r => r.counts.map(c => c.text).join('')), ['1&2&', '3&']);
 check('without rhythm: evenly spaced, rows of similar length', Riffs.tabLayout(riffOf('A|-0-1-2-3-4-5-6-7-8-|')).map(r => r.notes.length), [5, 4]);
+check('notes of a step are drawn above each other', Riffs.tabLayout(picked)[0].notes.map(n => n.x), [0.125, 0.375, 0.375, 0.625, 0.875, 0.875]);
 check('bar lines only where bars start and end', Riffs.tabLayout(sixteenths).map(r => [r.bar, r.end]), [[true, false], [false, true]]);
 check('every note is drawn once, inside the row', [riff, two, sixteenths, waltz, normal.sections[0].riff].every(r => {
   const all = Riffs.tabLayout(r).flatMap(row => row.notes);
@@ -173,6 +178,44 @@ const firstPart = ringOn.feed(long.subarray(0, half));
 ringOn.skip();
 check('after a skip, a note still ringing does not count', tell([...firstPart, ...ringOn.feed(long.subarray(half))]), '+45');
 
+// ---------------------------------------------------------------- several notes at once
+console.log('\nSeveral notes at once');
+// steps: lists of notes; every step rings on under the next ones, like picked strings.
+function pickSteps(steps, gap = 1) {
+  const x = new Float32Array(Math.round((1.5 + gap * steps.length) * SR));
+  for (let i = 0; i < x.length; i++) x[i] = ((Math.sin(i * 12.9898) * 43758.5453) % 1) * 0.001;
+  steps.forEach((notes, k) => {
+    const note = pluck(notes.map(Music.midiToFreq), Math.round(1.6 * SR), k + 5);
+    const at = Math.round((0.8 + k * gap) * SR);
+    for (let i = 0; i < note.length && at + i < x.length; i++) x[at + i] += 0.2 * note[i] * Math.exp(-i / SR) * Math.min(1, (note.length - i) / (0.2 * SR));
+  });
+  return x;
+}
+const followSteps = (steps, x, rate = SR) => {
+  const follower = Riffs.createFollower(rate, steps);
+  const all = [];
+  for (let i = 0; i < x.length; i += 1920) all.push(...follower.feed(x.subarray(i, i + 1920)));
+  return all;
+};
+const tellSteps = list => list.map(e => (e.type === 'right' ? '+' + e.midis.join('/') : e.missing ? '?' + e.missing.join('/') : '!')).join(' ');
+const chordC = [[48], [55, 60], [52], [55, 60]];
+check('a picked C chord', tellSteps(followSteps(chordC, pickSteps(chordC))), '+48 +55/60 +52 +55/60');
+check('...twice as fast', tellSteps(followSteps(chordC, pickSteps(chordC, 0.5))), '+48 +55/60 +52 +55/60');
+check('four strings at once', tellSteps(followSteps([[45, 52, 57, 61], [40, 47]], pickSteps([[45, 52, 57, 61], [40, 47]]))), '+45/52/57/61 +40/47');
+check('a missing note is named, and may be picked on its own', tellSteps(followSteps([[52], [55, 59]], pickSteps([[52], [55], [59]], 1.2))), '+52 ?59 +55/59');
+check('another string doesn\'t count', tellSteps(followSteps([[55, 59], [50]], pickSteps([[55, 59], [45], [50]]))), '+55/59 ! +50');
+check('silence: nothing', followSteps(chordC, pickSteps([])), []);
+{
+  const x = pickSteps([[48], [52]], 1.5);
+  const follower = Riffs.createFollower(SR, [[48], [55, 60], [52]]);
+  const cut = Math.round(1.6 * SR);
+  const first = follower.feed(x.subarray(0, cut));
+  follower.skip();
+  check('skipping a step', tellSteps([...first, ...follower.feed(x.subarray(cut))]), '+48 +52');
+}
+check('two strings with the same note, and notes above the measured range', tellSteps(followSteps([[59, 59], [90, 71]], pickSteps([[59], [78, 71]]))), '+59 +78/71');
+check('single notes keep the note follower', followSteps([[45], 48], play([45, 48])).map(e => e.midi), [45, 48]);
+
 // ---------------------------------------------------------------- scales in the app
 console.log('\nScales');
 Songs.SCALES.forEach(({ id }) => {
@@ -214,6 +257,21 @@ if (fs.existsSync(file)) {
 const click = recording('riff_click60_6notes.wav', 4.2, [52, 55, 52, 50, 48, 47]);
 if (click) check('5½ rounds with the metronome running', click, [33, []]);
 else console.log('skipped: recordings/riff_click60_6notes.wav is not here');
+
+// Fingerpicking: a bass note, then the G and B strings together.
+const fingerpicked = (name, steps) => {
+  const file = path.join(__dirname, '..', 'recordings', name);
+  if (!fs.existsSync(file)) return null;
+  const { x, rate } = readWav(file);
+  const all = followSteps(steps, x, rate);
+  return { right: all.filter(e => e.type === 'right').length, wrong: all.filter(e => e.type === 'wrong' && !e.missing).length, missing: all.filter(e => e.missing).map(e => e.missing.join('/')).join(' ') };
+};
+const pickedC = fingerpicked('fingerpick_C.wav', chordC);
+if (pickedC) {
+  check('picked C chord: all 20 steps, no false alarm', pickedC, { right: 20, wrong: 0, missing: '' });
+  check('picked Am chord: the same', fingerpicked('fingerpick_Am.wav', [[45], [57, 60], [52], [57, 60]]), { right: 20, wrong: 0, missing: '' });
+  check('C chord without the B string: missing every time', (r => [r.right, r.missing])(fingerpicked('fingerpick_C_noB.wav', chordC)), [1, new Array(8).fill('60').join(' ')]);
+} else console.log('skipped: recordings/fingerpick_C.wav is not here');
 
 // Come As You Are: low E and A string, the B ringing on into the low Es.
 const asYouAre = [40, 40, 41, 42, 45, 42, 45, 42, 42, 41, 40, 47, 40, 40, 47];

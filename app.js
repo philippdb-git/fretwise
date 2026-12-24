@@ -29,7 +29,7 @@
   const NBSP = '\u00a0';
   // Shown in session recordings, so a replay knows which version judged them. Raised by
   // tools/release.js, together with sw.js and index.html.
-  const APP_VERSION = 'v56';
+  const APP_VERSION = 'v57';
 
   // The page and the scripts must be of the same version: an old index.html from the browser's
   // cache lacks elements this script needs. Then fetch the new page and load again, once.
@@ -2887,7 +2887,8 @@
     // Draws the tab, one .tab-line per row (see Riffs.tabLayout). Returns the notes' elements
     // in playing order, each with .row = the row it is in.
     function drawTab(container, riff) {
-      const GAP = 19, NOTE = 10.5;
+      const several = Riffs.hasTogether(riff); // notes above each other: smaller, so they don't overlap
+      const GAP = 19, NOTE = several ? 9 : 10.5;
       const rows = Riffs.tabLayout(riff);
       const top = riff.timed ? 34 : 14;
       const height = top + 5 * GAP + 13;
@@ -2903,7 +2904,7 @@
           const { string, fret } = riff.notes[index];
           return `<g class="tab-note" data-index="${index}"><circle cx="${xOf(x)}" cy="${yOf(string)}" r="${NOTE}"/>${svgText(xOf(x), yOf(string) + 5, fret, '')}</g>`;
         }).join('');
-        return `<svg class="tab-line" viewBox="0 0 ${VIEW_WIDTH} ${height}" aria-hidden="true">${counts}${strings}${edges}${notes}</svg>`;
+        return `<svg class="tab-line${several ? ' several' : ''}" viewBox="0 0 ${VIEW_WIDTH} ${height}" aria-hidden="true">${counts}${strings}${edges}${notes}</svg>`;
       }).join('');
       const elements = [];
       [...container.children].forEach((line, r) => line.querySelectorAll('.tab-note').forEach(el => {
@@ -2912,9 +2913,9 @@
       return elements;
     }
 
-    // The neck with every place the riff uses (grey), the note to play (orange, with its
-    // fret) and the one after it (orange ring). Low frets are on the left.
-    function drawNeck(container, notes, index) {
+    // The neck with every place the riff uses (grey), the notes to play now (orange, with their
+    // fret) and the ones after them (orange ring). Low frets are on the left.
+    function drawNeck(container, notes, now, next) {
       const GAP = 17, TOP = 10;
       const { from, to } = Riffs.fretRange(notes);
       const left = LABEL_WIDTH + 20; // room for open strings
@@ -2933,13 +2934,17 @@
         parts.push(svgText(6, yOf(string) + 5, name, 'tab-name'), svgLine(left, yOf(string), VIEW_WIDTH - 4, yOf(string), 'tab-string'));
       });
       const dot = (note, className, radius) => `<circle cx="${xOf(note.fret)}" cy="${yOf(note.string)}" r="${radius}" class="${className}"/>`;
-      const now = notes[index];
-      const next = notes[(index + 1) % notes.length];
       const places = new Map(notes.map(note => [`${note.string}/${note.fret}`, note]));
       places.forEach(note => parts.push(dot(note, 'neck-place', 5)));
-      const again = next.string === now.string && next.fret === now.fret; // a wider ring around the dot
-      parts.push(dot(next, 'neck-next', again ? 14 : 8), dot(now, 'neck-now', 10));
-      parts.push(svgText(xOf(now.fret), yOf(now.string) + 5, now.fret, 'neck-now-text'));
+      next.forEach(note => {
+        const again = now.some(other => other.string === note.string && other.fret === note.fret); // a wider ring around the dot
+        parts.push(dot(note, 'neck-next', again ? 14 : 8));
+      });
+      now.forEach(note => {
+        // Two strings next to each other: smaller dots, so they don't overlap.
+        parts.push(dot(note, 'neck-now', now.length > 1 ? 8 : 10));
+        parts.push(svgText(xOf(note.fret), yOf(note.string) + (now.length > 1 ? 4.5 : 5), note.fret, now.length > 1 ? 'neck-now-text small' : 'neck-now-text'));
+      });
       container.innerHTML = `<svg viewBox="0 0 ${VIEW_WIDTH} ${TOP + 5 * GAP + 27}" aria-hidden="true">${parts.join('')}</svg>`;
     }
 
@@ -2948,12 +2953,14 @@
       if (!(await startMic())) return;
       if (run || riffRun || currentTab !== 'drills' || byId('gSong').hidden) return; // left meanwhile
       const song = readSong(openId);
-      const midis = entry.riff.notes.map(note => Riffs.noteMidi(note, song.capo));
+      const steps = entry.riff.steps.map(step => step.map(index => entry.riff.notes[index]));
+      const midis = steps.map(step => step.map(note => Riffs.noteMidi(note, song.capo)));
       riffRun = {
-        song, name: entry.name, notes: entry.riff.notes, midis,
-        follower: Riffs.createNoteFollower(Engine.ctx.sampleRate, midis),
+        song, name: entry.name, riff: entry.riff,
+        steps, midis,  // per step: its notes, and how they sound (with the capo)
+        follower: Riffs.createFollower(Engine.ctx.sampleRate, midis),
         events: [],
-        index: 0,      // the note being waited for
+        index: 0,      // the step being waited for
         round: 0,
       };
       recording.startOver();
@@ -2969,25 +2976,30 @@
       showNote();
     }
 
-    // The note to play now, big and in the tab.
+    const namesOf = midis => midis.map(Riffs.midiName).join(' + ');
+    const stringsOf = notes => `${Music.joinWithAnd(notes.map(note => Music.STRING_LABELS[note.string]))} string${notes.length > 1 ? 's' : ''}`;
+
+    // The notes to play now, big and in the tab.
     function showNote() {
-      const { index, round, notes, midis, elements } = riffRun;
-      byId('rPlace').textContent = `Round ${round + 1} · note ${index + 1} of ${notes.length}`;
-      byId('rNote').textContent = Riffs.midiName(midis[index]);
-      byId('rWhere').textContent = Riffs.notePlace(notes[index]);
-      elements.forEach((el, i) => {
-        el.classList.toggle('played', i < index);
-        el.classList.toggle('cur', i === index);
-      });
-      drawNeck(byId('rNeck'), notes, index);
+      const { index, round, riff, steps, midis, elements } = riffRun;
+      const now = steps[index];
+      byId('rPlace').textContent = `Round ${round + 1} · ${Riffs.hasTogether(riff) ? 'step' : 'note'} ${index + 1} of ${steps.length}`;
+      byId('rNote').textContent = namesOf(midis[index]);
+      byId('rNote').classList.toggle('several', now.length > 1);
+      byId('rWhere').textContent = now.length > 1 ? `${stringsOf(now)} together` : Riffs.notePlace(now[0]);
+      riff.steps.forEach((step, i) => step.forEach(note => {
+        elements[note].classList.toggle('played', i < index);
+        elements[note].classList.toggle('cur', i === index);
+      }));
+      drawNeck(byId('rNeck'), riff.notes, now, steps[(index + 1) % steps.length]);
       // Two rows at a time, so everything stays on the screen in a long riff.
-      const page = Math.floor(elements[index].row / ROWS_SHOWN);
+      const page = Math.floor(elements[riff.steps[index][0]].row / ROWS_SHOWN);
       [...byId('rTab').children].forEach((line, r) => line.classList.toggle('off', Math.floor(r / ROWS_SHOWN) !== page));
     }
 
     function nextNote() {
       riffRun.index++;
-      if (riffRun.index === riffRun.notes.length) {
+      if (riffRun.index === riffRun.steps.length) {
         riffRun.index = 0;
         riffRun.round++;
         const { song, name } = riffRun;
@@ -2997,23 +3009,33 @@
       showNote();
     }
 
+    // What to say about a wrong note, or a step that was only partly heard.
+    function wrongText({ midi, missing }, { steps, midis }, index) {
+      const notes = steps[index];
+      if (missing) {
+        const silent = notes.filter((_, i) => missing.includes(midis[index][i]));
+        return `I didn't hear the ${stringsOf(silent)}. Pick ${silent.length > 1 ? 'them' : 'it'} again, or the whole step.`;
+      }
+      const need = notes.length > 1 ? `the ${stringsOf(notes)}` : `${Riffs.midiName(midis[index][0])}: ${Riffs.notePlace(notes[0])}`;
+      return `${midi == null ? 'Not quite.' : `That was ${Riffs.midiName(midi)}.`} You need ${need}.`;
+    }
+
     function onRiffFrame(frame) {
       if (!riffRun || currentTab !== 'drills' || !frame.samples) return;
       recording.add(frame.samples);
       riffRun.follower.feed(frame.samples.data).forEach(event => {
         // The follower counts on its own; after a skip the screen's place is the right one.
-        const { index, notes, midis } = riffRun;
+        const { index, midis } = riffRun;
         riffRun.events.push({ ...event, index });
-        recording.event(event.type, { midi: event.midi, index });
+        recording.event(event.type, { midi: event.midi, missing: event.missing, index });
         const heard = byId('rHeard');
-        const name = Riffs.midiName(event.midi);
         if (event.type === 'right') {
-          heard.textContent = `✓ ${name}`;
+          heard.textContent = `✓ ${namesOf(midis[index])}`;
           heard.className = 'riff-heard good';
           notePlaying();
           nextNote();
         } else {
-          heard.textContent = `That was ${name}. You need ${Riffs.midiName(midis[index])}: ${Riffs.notePlace(notes[index])}.`;
+          heard.textContent = wrongText(event, riffRun, index);
           heard.className = 'riff-heard bad';
         }
         restartFlash(heard);
@@ -3033,7 +3055,7 @@
     byId('rFinish').addEventListener('click', () => {
       if (!riffRun) return;
       const finished = riffRun;
-      const summary = Riffs.riffSummary(finished.events, finished.notes.length);
+      const summary = Riffs.riffSummary(finished.events, finished.steps.length);
       haltRiff();
       if (!summary.notes) {
         openSong(openId);
@@ -3046,7 +3068,7 @@
       const before = bests.length ? Math.min(...bests) : null;
       runs.push({ at: Date.now(), part: name, notes: summary.notes, rounds: summary.rounds, wrong: summary.wrong, best: summary.best });
       runs.splice(0, runs.length - RUNS_KEPT);
-      addRecent(`${song.title} (${name}): ${count(summary.rounds, 'round')}, ${count(summary.wrong, 'wrong note')}`);
+      addRecent(`${song.title} (${name}): ${count(summary.rounds, 'round')}, ${Riffs.hasTogether(finished.riff) ? `${summary.wrong} not clean at first` : count(summary.wrong, 'wrong note')}`);
       save();
       renderRiffDone(summary, finished, before);
       panel('riffDone');
@@ -3054,11 +3076,14 @@
       window.scrollTo(0, 0);
     });
 
-    function renderRiffDone(summary, { song, name, notes, midis }, before) {
+    function renderRiffDone(summary, { song, name, riff, steps, midis }, before) {
+      const several = Riffs.hasTogether(riff);
       byId('rDoneTitle').textContent = `${song.title}: ${name}`;
       byId('rRounds').textContent = summary.rounds;
       byId('rRoundsUnit').textContent = summary.rounds === 1 ? 'round' : 'rounds';
-      byId('rDoneLine').textContent = `${count(summary.notes, 'note')} right, ${count(summary.wrong, 'wrong note')} on the way. ` +
+      byId('rDoneLine').textContent = (several
+        ? `${count(summary.notes, 'step')} right, ${summary.wrong} not clean at first. `
+        : `${count(summary.notes, 'note')} right, ${count(summary.wrong, 'wrong note')} on the way. `) +
         `Played ${count(riffRounds(song.id, name), 'time')} in total.`;
       let line = '';
       if (summary.best != null) {
@@ -3069,8 +3094,11 @@
       byId('rBest').hidden = !line;
       const { hardest } = summary;
       renderFindings(byId('rTip'), hardest ? [{
-        text: `Hardest note: note ${hardest.index + 1}, ${Riffs.midiName(midis[hardest.index])} (${Riffs.notePlace(notes[hardest.index])}). It went wrong ${hardest.wrong} times.`,
-        tip: 'Play just the note before it and this one, back and forth, until your finger lands on its own.',
+        text: `Hardest ${several ? 'step' : 'note'}: ${several ? 'step' : 'note'} ${hardest.index + 1}, ${namesOf(midis[hardest.index])} ` +
+          `(${steps[hardest.index].length > 1 ? stringsOf(steps[hardest.index]) : Riffs.notePlace(steps[hardest.index][0])}). It went wrong ${hardest.wrong} times.`,
+        tip: several
+          ? 'Play just the step before it and this one, slowly, until your fingers find the strings on their own.'
+          : 'Play just the note before it and this one, back and forth, until your finger lands on its own.',
       }] : []);
     }
 

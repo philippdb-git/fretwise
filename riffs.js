@@ -1,4 +1,4 @@
-// Riffs: reading tab, following the notes you play one by one, and the summary. Pure logic
+// Riffs: reading tab, following the notes you play (one by one, or several at once), and the summary. Pure logic
 // without DOM or audio, tested by test/riffs.test.js. Songs (songs.js) hold riffs as sections.
 (function (root) {
   'use strict';
@@ -109,12 +109,15 @@
     return { at, bars: bar + 1 };
   }
 
-  // Tab lines ([{ text, number }]) -> { notes: [{ string, fret, at (beat, or null) }], beats (per
-  //   bar), timed, errors: [{ line, message }] }
-  // Notes are in playing order. timed: every note stands under a count, so its beat is known.
+  // Tab lines ([{ text, number }]) -> { notes: [{ string, fret, at (beat, or null) }], steps,
+  //   beats (per bar), timed, errors: [{ line, message }] }
+  // Notes are in playing order. steps: what is played one after another, as indices into notes:
+  // [[0], [1, 2], ...] is one note, then two at once (they stand in the same column).
+  // timed: every step stands under a count, so its beat is known.
   function parseTab(lines, beatsPerBar = 4) {
     const rows = tabRows(lines);
     const notes = [];
+    const steps = [];
     const errors = [];
     let bars = 0;
     rows.forEach(row => {
@@ -131,18 +134,26 @@
           found.push({ string: STRING_INDEX[string.name], fret, col: match.index, width: match[0].length, at: counts && match.index in counts.at ? bars * beatsPerBar + counts.at[match.index] : null, number: string.number });
         }
       });
-      found.sort((a, b) => a.col - b.col);
-      const together = found.find((note, i) => i > 0 && note.col < found[i - 1].col + found[i - 1].width);
-      if (together) errors.push({ line: together.number, message: 'Two notes at the same time: the app can only follow one note at a time.' });
-      notes.push(...found.map(({ string, fret, at }) => ({ string, fret, at })));
+      found.sort((a, b) => a.col - b.col || a.string - b.string);
+      let end = -1; // column behind the step so far
+      found.forEach(({ string, fret, at, col, width }) => {
+        if (col >= end) steps.push([]);
+        end = Math.max(col >= end ? 0 : end, col + width);
+        steps[steps.length - 1].push(notes.length);
+        notes.push({ string, fret, at });
+      });
       if (counts) bars += counts.bars;
     });
     // Counts that don't fit or don't go forward: use the order only.
-    const timed = notes.length > 0 && notes.every((note, i) => note.at != null && (i === 0 || note.at > notes[i - 1].at));
-    if (!timed) notes.forEach(note => { note.at = null; });
+    // In a step, "10" over "2" can start a column apart: one of them under a count is enough.
+    const beatOf = step => { const known = step.find(index => notes[index].at != null); return known == null ? null : notes[known].at; };
+    const beatsOf = steps.map(beatOf);
+    const timed = steps.length > 0 && beatsOf.every((at, i) => at != null && (i === 0 || at > beatsOf[i - 1]));
+    steps.forEach((step, i) => step.forEach(index => { notes[index].at = timed ? beatsOf[i] : null; }));
     if (!notes.length && !errors.length && lines.length) errors.push({ line: lines[0].number, message: 'There are no notes in this tab.' });
     return {
       notes,
+      steps,
       beats: beatsPerBar,
       timed,
       errors,
@@ -151,23 +162,23 @@
 
   // Where to draw the notes: rows that fit a phone's width.
   // With rhythm: one bar per row (half a bar when notes follow each other in sixteenths), notes
-  // and counts at their beat. Without: up to NOTES_PER_ROW evenly spaced notes per row.
+  // and counts at their beat. Without: up to STEPS_PER_ROW evenly spaced steps per row.
   // [{ notes: [{ index (in riff.notes), x }], counts: [{ x, text }], bar (starts a bar),
   //    end (ends a bar) }], x: 0..1
-  const NOTES_PER_ROW = 8;
+  const STEPS_PER_ROW = 8;
   function tabLayout(riff) {
-    const { notes } = riff;
+    const { notes, steps } = riff;
     if (!riff.timed) {
-      const rowCount = Math.ceil(notes.length / NOTES_PER_ROW);
-      const perRow = Math.ceil(notes.length / rowCount);
+      const rowCount = Math.ceil(steps.length / STEPS_PER_ROW);
+      const perRow = Math.ceil(steps.length / rowCount);
       return Array.from({ length: rowCount }, (_, r) => ({
-        notes: notes.slice(r * perRow, (r + 1) * perRow).map((_, k) => ({ index: r * perRow + k, x: (k + 0.5) / perRow })),
+        notes: steps.slice(r * perRow, (r + 1) * perRow).flatMap((step, k) => step.map(index => ({ index, x: (k + 0.5) / perRow }))),
         counts: [],
         bar: r === 0,
         end: r === rowCount - 1,
       }));
     }
-    const dense = notes.some((note, i) => i > 0 && note.at - notes[i - 1].at < 0.5);
+    const dense = notes.some((note, i) => i > 0 && note.at > notes[i - 1].at && note.at - notes[i - 1].at < 0.5);
     const rowsPerBar = dense ? 2 : 1;
     const firstHalf = dense ? Math.ceil(riff.beats / 2) : riff.beats; // 3/4: two beats, then one
     const bars = Math.floor(notes[notes.length - 1].at / riff.beats) + 1;
@@ -248,6 +259,7 @@
   const REPEAT_CLICK_DB = 8;    // ... the pick clicked: the high frequencies jumped this much, or
   const REPEAT_GAP_DB = 10;     // ... the pick stopped the string: a short gap this deep before it
   const QUICK_REPEAT_S = 0.3;   // this soon after the last pick, any attack counts: noises come later
+  const RISING_OVER_S = 0.12;
   const QUICK_WINDOW_S = 0.1;   // sound needed after an attack to look for these signs
   const STALE_ATTACK_S = 0.5;   // no longer after it: the meter only remembers the last second
   // Where to look for the pick's click and the gap, in seconds from the attack.
@@ -366,6 +378,20 @@
       return rise;
     }
 
+    // Loudness (dB) of every note's fundamental just before and just after an attack, for several
+    // notes at once: { note: { before, after } }. seconds: how much sound to compare.
+    function tonesAround(at, seconds) {
+      const shape = taper(Math.round(seconds * slowRate));
+      const before = slowWindow(Math.max(0, Math.round((at - RISE_BEFORE_S) * slowRate) - shape.length), shape);
+      const after = slowWindow(Math.round((at + RISE_AFTER_S) * slowRate), shape);
+      const tones = {};
+      for (let midi = RISE_LOW; midi <= RISE_HIGH; midi++) {
+        const freq = Music.midiToFreq(midi);
+        tones[midi] = { before: toDb(toneLevel(before, freq)), after: toDb(toneLevel(after, freq)) };
+      }
+      return tones;
+    }
+
     // The pitch sounding now (MIDI, with cents as a fraction), or null: too quiet or unclear.
     function readPitch() {
       // Half the sample rate is plenty for these pitches and four times faster.
@@ -401,11 +427,20 @@
       },
       get time() { return filled / sampleRate; },   // seconds of audio fed
       get ready() { return filled >= WINDOW; },     // enough for a pitch
-      readPitch, heardAfter, clickAt, gapAt, pickedNotes, ringsOn,
+      readPitch, heardAfter, clickAt, gapAt, pickedNotes, tonesAround, ringsOn,
+      get peakDb() { return peakDb; },
       // Loudness (dB) of a note just before and after an attack, and right now.
       dbBefore: (at, midi) => toDb(loudnessOf(windowBefore(at), midi)),
       dbAfter: (at, midi) => toDb(loudnessOf(windowAfter(at), midi)),
       dbNow: midi => toDb(loudnessOf(slowWindow(slowFilled - quickTaper.length, quickTaper), midi)),
+      // How much louder a note's fundamental is now than a moment ago (dB), and how loud it is.
+      risingNow(midi) {
+        const start = slowFilled - quickTaper.length, earlier = start - Math.round(RISING_OVER_S * slowRate);
+        if (earlier < 0) return { rise: 0, db: -120 };
+        const level = from => toDb(toneLevel(slowWindow(from, quickTaper), Music.midiToFreq(midi)));
+        const db = level(start);
+        return { rise: db - level(earlier), db };
+      },
     };
   }
 
@@ -555,13 +590,173 @@
   }
 
   // ======================================================================
-  // 3. Summary
+  // 3. Following several notes at once (fingerpicking)
+  // ======================================================================
+  // YIN hears one pitch only, so this looks at each expected note on its own: did it get louder
+  // with the pick? Strings ringing on from earlier picks don't, so they don't disturb.
+  // It only confirms that the wanted notes sounded; it doesn't work out what was played instead,
+  // and doesn't mind an octave that could be meant (the player isn't trying to trick it).
+  // What can't be heard: a note whose place is taken by a ringing lower string (the C on the B
+  // string over the C on the A string: its overtone). Such a hidden note is let through.
+
+  const PICK_GAP_S = 0.15;         // two picks are at least this far apart
+  const PICK_SEEN_S = 0.06;        // a rising note is noticed about this long after its pick
+  const PICK_WINDOW_S = 0.2;       // sound compared before and after a pick
+  const PICK_MIN_WINDOW_S = 0.08;  // when the next pick comes sooner: at least this much
+  const PICK_RISE_DB = 6;          // a picked note gets this much louder
+  const PICK_AGAIN_RISE_DB = 3;    // enough when everything in the step was ringing loudly already
+  const PICK_BELOW_DB = 30;        // and isn't further than this below the loudest note of the pick
+  const PICK_RISE_SHARE = 0.35;    // nor did it rise much less: strings also swing along a little
+  const PICK_LOUD_DB = 12;         // the note that names the pick is at most this far below the loudest
+  const HIDDEN_BELOW_DB = 25;      // a note at most this far below the pick's loudest before it is hidden
+  const PICK_BELOW_PEAK_DB = 25;   // a sound this far below the recent loudest is a noise
+  const WRONG_BELOW_STEP_DB = 10;  // a wrong note is about as loud as the last right step
+  const MISSING_AFTER_S = 0.7;     // wait this long for the rest of a step before naming what is missing
+  const OVERTONES = [12, 19, 24, 28, 31, 36]; // semitones from a note to its overtones
+
+  // played: the notes to play at once, step after step: [[midi, ...], ...]. The same interface as
+  // createNoteFollower, with step for note:
+  //   { type: 'right', index, round, midis, time }
+  //   { type: 'wrong', index, round, time } when something else was picked, or
+  //   { type: 'wrong', index, round, missing: [midi, ...], time } when only a part was heard.
+  // The notes of a step may also come one after another.
+  function createPickFollower(sampleRate, played) {
+    // Above the highest note measured (only with a capo): its octave below. Two strings may
+    // play the same note.
+    const steps = played.map(notes => [...new Set(notes.map(midi => (midi > RISE_HIGH ? midi - 12 : midi)))]);
+    const detector = Music.createOnsetDetector(sampleRate, { refractory: 0.1 });
+    const meter = createNoteMeter(sampleRate);
+    const hop = new Float32Array(HOP);
+    let inHop = 0;
+    let position = 0;       // steps done so far
+    const waiting = [];     // attacks not judged yet (seconds)
+    let latest = -Infinity; // the latest attack
+    let heard = new Set();  // notes of this step heard so far
+    let hidden = new Set(); // notes of this step that couldn't be heard at its latest pick
+    let partSince = null;   // when a part of the step was heard
+    let stepDb = -Infinity; // how loud the last right step was
+    let ignoreUntil = -Infinity; // attacks before this belong to a skipped step
+
+    const wanted = () => steps[position % steps.length];
+    const place = () => ({ index: position % steps.length, round: Math.floor(position / steps.length) });
+    const belongsTo = (midi, notes) => notes.some(note => note === midi || OVERTONES.includes(midi - note));
+
+    function moveOn() {
+      position++;
+      heard = new Set();
+      hidden = new Set();
+      partSince = null;
+    }
+
+    const riseOf = tone => tone.after - tone.before;
+
+    // The note that stands out in a pick (it may be an overtone), or null.
+    function standsOut(tones, loudest) {
+      const rise = midi => riseOf(tones[midi]);
+      // Next to a loud note, its neighbours a semitone away seem to sound too: only peaks count.
+      const isPeak = midi => [midi - 1, midi + 1].every(next => !tones[next] || tones[midi].after >= tones[next].after);
+      const risen = Object.keys(tones).map(Number).filter(midi => rise(midi) >= PICK_RISE_DB && isPeak(midi));
+      // The loudest of the notes that rose about as much as any loud one: a string that only swings
+      // along can be loud too, but it rises less.
+      const loud = risen.filter(midi => tones[midi].after >= loudest - PICK_LOUD_DB);
+      const mostRise = Math.max(0, ...loud.map(rise));
+      return loud.filter(midi => rise(midi) >= PICK_RISE_SHARE * mostRise)
+        .reduce((a, b) => (a == null || tones[b].after > tones[a].after ? b : a), null);
+    }
+
+    // What one pick at time `at` added. seconds: how much of it can be compared.
+    function judge(at, seconds, events) {
+      const notes = wanted();
+      const time = meter.time;
+      const tones = meter.tonesAround(at, seconds);
+      const rise = midi => riseOf(tones[midi]);
+      const loudest = Math.max(...Object.values(tones).map(tone => tone.after));
+      if (loudest < meter.peakDb - PICK_BELOW_PEAK_DB) return; // a noise
+
+      const top = standsOut(tones, loudest);
+      if (top != null && !belongsTo(top, notes)) {
+        // Soft noises, and the step before still ringing or wobbling, aren't worth a message.
+        const before = position ? steps[(position - 1) % steps.length] : [];
+        if (loudest >= stepDb - WRONG_BELOW_STEP_DB && !belongsTo(top, before)) events.push({ type: 'wrong', ...place(), time });
+        return;
+      }
+      hidden = new Set(notes.filter(note => tones[note].before >= loudest - HIDDEN_BELOW_DB));
+      const enough = Math.max(PICK_RISE_DB, top == null ? 0 : PICK_RISE_SHARE * rise(top));
+      notes.forEach(note => {
+        if (rise(note) >= enough && tones[note].after >= loudest - PICK_BELOW_DB) heard.add(note);
+      });
+      const again = hidden.size === notes.length
+        && (notes.some(note => rise(note) >= PICK_AGAIN_RISE_DB) || meter.clickAt(at) >= REPEAT_CLICK_DB);
+      if (again || (heard.size && notes.every(note => heard.has(note) || hidden.has(note)))) {
+        events.push({ type: 'right', ...place(), midis: notes, time });
+        stepDb = loudest;
+        moveOn();
+      } else if (heard.size) partSince = at;
+    }
+
+    function endHop(events) {
+      const add = at => { if (at > latest + PICK_GAP_S) waiting.push(latest = at); };
+      detector.process(hop).forEach(onset => add(onset.sample / sampleRate));
+      const time = meter.time;
+      if (!meter.ready) return;
+      meter.readPitch(); // keeps track of the loudest sound
+      // A bass note under ringing high strings hardly makes the whole sound louder, so the
+      // detector misses it: look at the wanted notes themselves too.
+      if (time > latest + PICK_GAP_S + PICK_SEEN_S && wanted().some(note => {
+        const { rise, db } = meter.risingNow(note);
+        return rise >= PICK_RISE_DB && db >= meter.peakDb - PICK_BELOW_PEAK_DB;
+      })) add(time - PICK_SEEN_S);
+      while (waiting.length) {
+        const at = waiting[0];
+        const until = waiting.length > 1 ? waiting[1] - RISE_BEFORE_S : Infinity; // the next pick
+        const seconds = Math.min(PICK_WINDOW_S, until - at - RISE_AFTER_S);
+        if (time < at + RISE_AFTER_S + seconds) break;
+        waiting.shift();
+        if (at >= ignoreUntil) judge(at, Math.max(PICK_MIN_WINDOW_S, seconds), events);
+      }
+      if (partSince != null && !waiting.length && time > partSince + MISSING_AFTER_S) {
+        events.push({ type: 'wrong', ...place(), missing: wanted().filter(note => !heard.has(note) && !hidden.has(note)), time });
+        partSince = null;
+      }
+    }
+
+    return {
+      skip() {
+        ignoreUntil = meter.time;
+        moveOn();
+      },
+      feed(samples) {
+        const events = [];
+        for (let i = 0; i < samples.length; i++) {
+          hop[inHop++] = samples[i];
+          meter.add(samples[i]);
+          if (inHop === HOP) {
+            inHop = 0;
+            endHop(events);
+          }
+        }
+        return events;
+      },
+    };
+  }
+
+  // The follower for a riff: steps as for createPickFollower (a single note may be a plain number).
+  // Riffs played one note at a time keep createNoteFollower: it also hears slides and hammer-ons.
+  function createFollower(sampleRate, steps) {
+    const lists = steps.map(step => [].concat(step));
+    return lists.every(notes => notes.length === 1)
+      ? createNoteFollower(sampleRate, lists.map(notes => notes[0]))
+      : createPickFollower(sampleRate, lists);
+  }
+
+  // ======================================================================
+  // 4. Summary
   // ======================================================================
 
   const HARDEST_MIN_WRONG = 2;
 
   // events: everything from the follower, plus { type: 'skip', index } for skipped notes;
-  // count: notes per round. A round with a skipped note counts, but not as the fastest.
+  // count: notes (or steps) per round. A round with a skipped note counts, but not as the fastest.
   // { notes (right ones), rounds (complete), wrong, best (fastest round in s, from its first to
   //   its last note, or null), hardest: { index, wrong } or null }
   function riffSummary(events, count) {
@@ -592,7 +787,10 @@
     return (runs || []).filter(run => run.part === name).reduce((sum, run) => sum + run.rounds, 0);
   }
 
-  const api = { isTabLine, looksLikeNotes, isOtherTuning, TUNING_MESSAGE, parseTab, tabLayout, fretRange, noteMidi, midiName, notePlace, createNoteFollower, riffSummary, roundsPlayed };
+  // Whether a riff has steps with several notes.
+  const hasTogether = riff => riff.steps.some(step => step.length > 1);
+
+  const api = { hasTogether, isTabLine, looksLikeNotes, isOtherTuning, TUNING_MESSAGE, parseTab, tabLayout, fretRange, noteMidi, midiName, notePlace, createNoteFollower, createPickFollower, createFollower, riffSummary, roundsPlayed };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Riffs = api;
 })(typeof window !== 'undefined' ? window : globalThis);

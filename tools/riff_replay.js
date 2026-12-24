@@ -26,7 +26,7 @@ function replay(file) {
     const app = info.events.filter(e => ['right', 'wrong', 'skip'].includes(e.type) && e.t >= from && e.t <= to);
     // The recording may start in the middle of a riff: go on from the note the app was at.
     const first = app.length ? app[0].index : riff.index;
-    const follower = Riffs.createNoteFollower(rate, [...riff.midis.slice(first), ...riff.midis.slice(0, first)]);
+    const follower = Riffs.createFollower(rate, [...riff.midis.slice(first), ...riff.midis.slice(0, first)]);
     const skips = app.filter(e => e.type === 'skip').map(e => e.t);
     const heard = [];
     const hop = Math.round(rate * FEED_S);
@@ -38,9 +38,9 @@ function replay(file) {
       }
       follower.feed(x.subarray(at, at + hop)).forEach(e => heard.push({ ...e, t: t0 + (at + hop) / rate }));
     }
-    const text = list => list.map(e => ({ right: '✓', wrong: '✗', skip: '»' }[e.type] + (e.midi == null ? '' : Riffs.midiName(e.midi)) + '@' + (e.t - t0).toFixed(1))).join(' ') || '(nothing)';
+    const text = list => list.map(e => ({ right: '✓', wrong: '✗', skip: '»' }[e.type] + (e.missing ? 'missing ' : '') + [].concat(e.missing || e.midis || (e.midi == null ? [] : e.midi)).map(Riffs.midiName).join('+') + '@' + (e.t - t0).toFixed(1))).join(' ') || '(nothing)';
     const tally = list => `${list.filter(e => e.type === 'right').length} right, ${list.filter(e => e.type === 'wrong').length} wrong`;
-    console.log(`\n${riff.song}: ${riff.name} (${riff.midis.map(Riffs.midiName).join(' ')}), ${(from - t0).toFixed(1)}–${(to - t0).toFixed(1)} s`);
+    console.log(`\n${riff.song}: ${riff.name} (${riff.midis.map(step => [].concat(step).map(Riffs.midiName).join('+')).join(' ')}), ${(from - t0).toFixed(1)}–${(to - t0).toFixed(1)} s`);
     console.log(`  app:    ${tally(app)}\n    ${text(app)}`);
     console.log(`  replay: ${tally(heard)}\n    ${text(heard)}`);
   });

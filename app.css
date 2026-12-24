@@ -1010,6 +1010,8 @@ button.slot { min-height: 72px; }
 .tab-note.played circle { fill: var(--good); stroke: var(--good); }
 .tab-note.cur circle { fill: var(--accent); stroke: var(--accent); stroke-width: 5; }
 .tab-note.played text, .tab-note.cur text { fill: #fff; }
+.tab-line.several .tab-note.cur circle { stroke-width: 1.5; }
+.tab-line.several .tab-note text { font-size: 13px; }
 .neck-fret { stroke: var(--line); stroke-width: 2; }
 .neck-nut { stroke: var(--ink); stroke-width: 5; }
 .neck-number { fill: var(--muted); font-size: 12px; font-weight: 600; }
@@ -1017,6 +1019,7 @@ button.slot { min-height: 72px; }
 .neck-next { fill: var(--surface); stroke: var(--accent); stroke-width: 2.5; }
 .neck-now { fill: var(--accent); }
 .neck-now-text { fill: #fff; font-size: 13px; font-weight: 800; }
+.neck-now-text.small { font-size: 12px; }
 /* The tab example in the help text. */
 .tab-row {
   margin: 0 0 8px; padding: 8px; overflow-x: auto; border-radius: 12px; background: var(--bg); border: 1px solid var(--line);
@@ -1024,6 +1027,7 @@ button.slot { min-height: 72px; }
 }
 .riff-next { display: flex; align-items: center; justify-content: center; gap: 14px; }
 .riff-next .chord-name { font-size: 3rem; line-height: 1; }
+.riff-next .chord-name.several { font-size: 1.9rem; white-space: nowrap; }
 .riff-where { font-size: 1.25rem; font-weight: 700; }
 .riff-heard { display: grid; place-items: center; text-align: center; font-size: 1.05rem; font-weight: 700; min-height: 2.9rem; line-height: 1.25; }
 .riff-heard.good { color: var(--good); font-size: 1.5rem; }

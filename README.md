@@ -92,7 +92,8 @@ pattern: D-DU-UDU      (optional, only shown: D down, U up, - no strum, one per 
 
 Scales (`SCALES` in `songs.js`) are always at the bottom of the Riffs list, and work like riffs.
 
-Riffs are tab in their own section, one note at a time. Normal tab works (`A|-0-2-3h5-|`); with a
+Riffs are tab in their own section. Notes in one column are played together (fingerpicking).
+The app then checks every note of the step on its own; a note hidden by a ringing lower string an octave below is let through. Normal tab works (`A|-0-2-3h5-|`); with a
 count line above it, the tab is drawn in rhythm (the app still waits for each note, however long it takes):
 
 ```
