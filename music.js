@@ -71,6 +71,8 @@
     '7': [0, 4, 7, 10],
     maj7: [0, 4, 7, 11],
     m7: [0, 3, 7, 10],
+    m6: [0, 3, 7, 9],
+    dim7: [0, 3, 6, 9],
     sus2: [0, 2, 7],
     sus4: [0, 5, 7],
     '7sus4': [0, 5, 7, 10],
@@ -102,6 +104,7 @@
     { id: 'power', name: 'Power chords (Module 12)' },
     { id: 'sevenths', name: '7ths, second grips (Module 13)' },
     { id: 'slash', name: 'Slash chords (Module 14)' },
+    { id: 'songs', name: 'More chords for songs' },
   ];
   const T = 'T'; // thumb
   const CHORDS = [
@@ -178,6 +181,19 @@
     { key: 'A/E', group: 'slash', root: 9, type: 'maj', slash: true, frets: [0, 0, 2, 2, 2, 0], fingers: [0, 0, 1, 2, 3, 0] },
     { key: 'D/A', group: 'slash', root: 2, type: 'maj', slash: true, frets: [-1, 0, 0, 2, 3, 2], fingers: [0, 0, 0, 1, 3, 2] },
     { key: 'F/A', group: 'slash', root: 5, type: 'maj', slash: true, frets: [-1, 0, 3, 2, 1, 1], fingers: [0, 0, 3, 2, 1, 1], barre: { fret: 1, from: 4, to: 5 } },
+
+    // More chords that songs need, not from the course's modules
+    { key: 'Bm', group: 'songs', root: 11, type: 'min', frets: [-1, 2, 4, 4, 3, 2], fingers: [0, 1, 3, 4, 2, 1], barre: { fret: 2, from: 1, to: 5 }, note: 'Finger 1 lies across five strings at fret 2' },
+    { key: 'Bm7', group: 'songs', root: 11, type: 'm7', frets: [-1, 2, 4, 2, 3, 2], fingers: [0, 1, 3, 1, 2, 1], barre: { fret: 2, from: 1, to: 5 }, note: 'Finger 1 lies across five strings at fret 2' },
+    { key: 'Bm7-easy', name: 'Bm7', chip: 'Bm7 (easy)', group: 'songs', root: 11, type: 'm7', frets: [-1, 2, 0, 2, 0, 2], fingers: [0, 1, 0, 2, 0, 3], note: 'Bm7 without a barre' },
+    { key: 'F#m', group: 'songs', root: 6, type: 'min', frets: [2, 4, 4, 2, 2, 2], fingers: [1, 3, 4, 1, 1, 1], barre: { fret: 2, from: 0, to: 5 }, note: 'Full barre: finger 1 across all six strings' },
+    { key: 'F#m-mini', name: 'F#m', chip: 'Mini F#m', group: 'songs', root: 6, type: 'min', frets: [-1, -1, 4, 2, 2, 2], fingers: [0, 0, 3, 1, 1, 1], barre: { fret: 2, from: 3, to: 5 }, note: 'Mini F#m: finger 1 covers the top three strings' },
+    { key: 'F#7', group: 'songs', root: 6, type: '7', frets: [2, 4, 2, 3, 2, 2], fingers: [1, 3, 1, 2, 1, 1], barre: { fret: 2, from: 0, to: 5 }, note: 'Full barre: finger 1 across all six strings' },
+    { key: 'Em6', group: 'songs', root: 4, type: 'm6', frets: [0, 2, 2, 0, 2, 0], fingers: [0, 1, 2, 0, 3, 0] },
+    { key: 'Cdim7', group: 'songs', root: 0, type: 'dim7', frets: [-1, 3, 4, 2, 4, -1], fingers: [0, 2, 3, 1, 4, 0], mutes: { 0: { by: 'lean', finger: 2 }, 5: { by: 'lean', finger: 4 } }, note: 'Only the middle four strings sound' },
+    { key: 'E/G#', group: 'songs', root: 4, type: 'maj', slash: true, frets: [4, -1, 2, 1, 0, 0], fingers: [4, 0, 2, 1, 0, 0], mutes: { 1: { by: 'lean', finger: 4 } }, note: 'Finger 4 on the low E string leans against the A string to mute it' },
+    { key: 'C#/E#', group: 'songs', root: 1, type: 'maj', slash: true, frets: [-1, 8, 6, 6, 6, -1], fingers: [0, 3, 1, 1, 1, 0], barre: { fret: 6, from: 2, to: 4 }, baseFret: 5, mutes: { 0: { by: 'lean', finger: 3 }, 5: { by: 'flat' } }, note: 'The bass E# is the same note as F' },
+    { key: 'D/E', group: 'songs', root: 2, type: 'add9', slash: true, frets: [0, 0, 0, 2, 3, 2], fingers: [0, 0, 0, 1, 3, 2], note: 'D with all six strings' },
   ];
   // Defaults: the name is the key, the chip is the name, no muting info.
   CHORDS.forEach(chord => {
@@ -188,7 +204,7 @@
   const CHORD_BY_KEY = Object.fromEntries(CHORDS.map(chord => [chord.key, chord]));
 
   // Chord name suffix per type, e.g. root A + 'min' -> "Am".
-  const SUFFIX = { maj: '', min: 'm', '7': '7', maj7: 'maj7', m7: 'm7', sus2: 'sus2', sus4: 'sus4', '7sus4': '7sus4', add9: 'add9', add11: 'add11', '69': '6/9', '5': '5' };
+  const SUFFIX = { maj: '', min: 'm', '7': '7', maj7: 'maj7', m7: 'm7', m6: 'm6', dim7: 'dim7', sus2: 'sus2', sus4: 'sus4', '7sus4': '7sus4', add9: 'add9', add11: 'add11', '69': '6/9', '5': '5' };
 
   // The name the chord detector uses for a chord's notes (root + type), e.g. "G" for Big G
   // and for G/B: grips with the same notes sound alike, the per-string checks tell them apart.
@@ -201,9 +217,12 @@
   // Power chords (root and fifth only) are left out: a major or minor chord with a quiet
   // third would otherwise "sound like" a power chord and be rejected. Played as a power
   // chord instead of the full chord, the strings check notices the missing strings.
+  // m6 and dim7 are left out too: their notes also belong to other chords (Em6 is C#m7b5), so
+  // they would only add wrong "sounds like" answers. As the wanted chord they are judged as usual.
+  const NOT_COMPETING = ['5', 'm6', 'dim7'];
   const LIBRARY = [];
   for (let rootPc = 0; rootPc < 12; rootPc++) {
-    for (const type of Object.keys(INTERVALS).filter(type => type !== '5')) {
+    for (const type of Object.keys(INTERVALS).filter(type => !NOT_COMPETING.includes(type))) {
       LIBRARY.push({
         name: NOTE_NAMES[rootPc] + SUFFIX[type],
         tones: INTERVALS[type].map(interval => (rootPc + interval) % 12),
@@ -1400,10 +1419,11 @@
   // A chord's root and its family for KEY_DEGREES. Chords from the library use their root and
   // type, so every grip counts like its chord (Big G like G, G/B like G); colour chords count
   // like the chord they decorate (Cadd9, Csus2, C5 like C; Em7 like Em; A7sus4 like A7).
-  const KEY_FAMILY = { maj: '', min: 'm', '7': '7', maj7: 'maj7', m7: 'm', sus2: '', sus4: '', '7sus4': '7', add9: '', add11: '', '69': '', '5': '' };
+  // Diminished chords belong to no key here (null): every change with them is rare.
+  const KEY_FAMILY = { maj: '', min: 'm', '7': '7', maj7: 'maj7', m7: 'm', m6: 'm', dim7: null, sus2: '', sus4: '', '7sus4': '7', add9: '', add11: '', '69': '', '5': '' };
   function parseChordKey(key) {
     const chord = CHORD_BY_KEY[key];
-    if (chord) return { root: chord.root, type: KEY_FAMILY[chord.type] };
+    if (chord) return KEY_FAMILY[chord.type] == null ? null : { root: chord.root, type: KEY_FAMILY[chord.type] };
     const m = /^([A-G]#?)(m|7|maj7)?$/.exec(key);
     return m ? { root: NOTE_NAMES.indexOf(m[1]), type: m[2] || '' } : null;
   }

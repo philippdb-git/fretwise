@@ -50,6 +50,10 @@ check('the shifted F shapes are G at fret 3 and A at fret 5',
   ['G', 3, 'A', 5]);
 check('power chords are not competitors of full chords', Music.LIBRARY.some(l => l.name === 'G5'), false);
 
+check('nor are m6 and dim7', Music.LIBRARY.some(l => /m6|dim7/.test(l.name)), false);
+check('Bm, F#m and Cdim7 have the right notes', ['Bm', 'F#m', 'Cdim7'].map(k => Music.chordTones(Music.CHORD_BY_KEY[k]).map(t => Music.NOTE_NAMES[t]).join(' ')),
+  ['B D F#', 'F# A C#', 'C D# F# A']);
+
 // ---------------------------------------------------------------- which muted strings are checked
 console.log('\nWhich muted strings are checked');
 const checked = key => Music.mutedStringChecks(Music.CHORD_BY_KEY[key]).checks.map(c => c.label);
@@ -203,6 +207,10 @@ check('a grip counts like its chord: C -> Big G as common as C -> G', [Music.cha
 check('slash chords count like their chord: C -> G/B', Music.changeWeight('C', 'G/B'), 4);
 check('colour chords count like the chord they decorate: G -> Cadd9, Em -> Em7 key', [Music.changeWeight('G', 'Cadd9'), Music.changeWeight('C', 'Em7')], [4, 4]);
 check('a rare change stays rare: C -> B7 and C -> E7 (2nd grip)', [Music.changeWeight('C', 'B7'), Music.changeWeight('C', 'E7-2')], [1, 1]);
+
+check('every change between any two chords has a weight', Music.CHORDS.every(a => Music.CHORDS.every(b => [1, 2, 4].includes(Music.changeWeight(a.key, b.key)))), true);
+check('every chord type has a name for its sound', Music.CHORDS.filter(c => Music.soundName(c).includes('undefined')).map(c => c.key), []);
+check('Bm is common after D and G, Cdim7 is rare', [Music.changeWeight('D', 'Bm'), Music.changeWeight('G', 'Bm'), Music.changeWeight('F', 'Cdim7')], [4, 4, 1]);
 
 console.log(`\n${fail ? fail + ' failures' : 'all passed'}`);
 process.exit(fail ? 1 : 0);

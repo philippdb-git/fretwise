@@ -29,7 +29,7 @@
   const NBSP = '\u00a0';
   // Shown in session recordings, so a replay knows which version judged them. Raised by
   // tools/release.js, together with sw.js and index.html.
-  const APP_VERSION = 'v55';
+  const APP_VERSION = 'v56';
 
   // The page and the scripts must be of the same version: an old index.html from the browser's
   // cache lacks elements this script needs. Then fetch the new page and load again, once.
@@ -490,8 +490,8 @@
       parts.push(`<rect x="${left}" y="${top - 4}" width="${stringGap * 5}" height="5" rx="1.5" fill="var(--ink)"/>`);
     } else {
       parts.push(`<line x1="${left}" x2="${right}" y1="${top}" y2="${top}" stroke="var(--line)" stroke-width="1.6"/>`);
-      // Above the box, left of the low E string (a barre would cover a label beside the fret).
-      parts.push(`<text x="${left - 12}" y="${top - 10}" text-anchor="start" font-size="11" font-weight="700" fill="var(--ink)">${baseFret}fr</text>`);
+      // Above the box and the × of the low E string (a barre would cover a label beside the fret).
+      parts.push(`<text x="${left - 12}" y="${top - 24}" text-anchor="start" font-size="11" font-weight="700" fill="var(--ink)">${baseFret}fr</text>`);
     }
     for (let fret = 1; fret <= fretCount; fret++) {
       parts.push(`<line x1="${left}" x2="${right}" y1="${top + fret * fretGap}" y2="${top + fret * fretGap}" stroke="var(--line)" stroke-width="1.6"/>`);
