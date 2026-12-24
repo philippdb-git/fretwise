@@ -29,7 +29,7 @@
   const NBSP = '\u00a0';
   // Shown in session recordings, so a replay knows which version judged them. Raised by
   // tools/release.js, together with sw.js and index.html.
-  const APP_VERSION = 'v54';
+  const APP_VERSION = 'v55';
 
   // The page and the scripts must be of the same version: an old index.html from the browser's
   // cache lacks elements this script needs. Then fetch the new page and load again, once.
@@ -67,7 +67,7 @@
     metro: {},    // metronome bests: '<chords> @ <bpm>' -> {score, of, at}
     strum: {},    // strumming bests: '<pattern> @ <bpm>' -> {score (% on time), at}
     songs: {},    // your songs: id -> {text (the song format of songs.js), at, bpm (practice tempo, if changed)}
-    songRuns: {}, // latest play-alongs per song: id -> [{at, bpm, part (section or null), clean, total, onTime, strums}]
+    songRuns: {}, // latest play-alongs per song: id -> [{at, bpm, part (section, "Intro + Verse", or null), clean, total, onTime, strums}]
     riffRuns: {}, // latest riff practice per song: id -> [{at, part (section), notes, rounds, wrong, best (fastest round, s)}]
     riffRounds: {}, // rounds played in total per riff: id -> {part (section): rounds}
     recent: [],   // latest sessions: [{at, text}], newest first
@@ -2338,7 +2338,7 @@
     let riffRun = null;            // the riff practice in progress, or null
     let openId = null;             // the song on screen
     let editId = null;             // the song being edited (null = adding)
-    let part = null;               // what to play: a section name, or null for the whole song
+    let picked = [];               // names of the sections to play; none = the whole song
     let importSongs = [];          // new and changed songs of the file being imported
     const feedback = createTimingFeedback(byId('gFeedback'), byId('gMeter'));
 
@@ -2442,7 +2442,7 @@
     // ---- one song: its chords, what to play, tempo
     function openSong(id) {
       if (id !== openId) {
-        part = null;
+        picked = [];
         recording.startOver();
       }
       const song = readSong(id);
@@ -2459,14 +2459,14 @@
 
     const practiceBpm = song => (state.songs[song.id] || song).bpm || song.bpm;
 
-    // The section to play: { index, name }, or null for the whole song.
-    function chosenPart(song) {
-      return Songs.songParts(song).find(p => p.name === part) || null;
-    }
+    // The sections to play, in song order: [{ index, name }]; none means the whole song.
+    const chosenParts = song => Songs.songParts(song).filter(({ name }) => picked.includes(name));
+    // What is played, as saved with the results: "Verse", "Intro + Verse", or null for the whole song.
+    const partName = song => chosenParts(song).map(({ name }) => name).join(' + ') || null;
 
     function slotsToPlay(song) {
-      const chosen = chosenPart(song);
-      return Songs.songSlots(song, { part: chosen ? chosen.index : null, times: state.prefs.songTimes });
+      const chosen = chosenParts(song);
+      return Songs.songSlots(song, { parts: chosen.length ? chosen.map(({ index }) => index) : null, times: state.prefs.songTimes });
     }
 
     // One bar as a box: every chord as wide as it lasts, with a dot per beat under its name.
@@ -2530,24 +2530,28 @@
 
       const parts = Songs.songParts(song);
       byId('gPlayBox').hidden = shelf === 'riffs';
-      if (!chosenPart(song)) part = null;
       byId('gPartsBox').hidden = parts.length < 2;
       const WHOLE = '';
-      chips(byId('gParts'), [WHOLE, ...parts.map(p => p.name)], name => name === (part || WHOLE), name => {
-        part = name || null;
+      chips(byId('gParts'), [WHOLE, ...parts.map(p => p.name)], name => (name === WHOLE ? !partName(song) : picked.includes(name)), name => {
+        if (name === WHOLE) picked = [];
+        else picked = picked.includes(name) ? picked.filter(other => other !== name) : [...picked, name];
         renderSong();
       }, name => name || 'Whole song');
+      const chosen = chosenParts(song).map(({ name }) => name);
+      byId('gPartsLine').textContent = chosen.length > 1 ? `Plays ${chosen.join(', then ')}.`
+        : chosen.length ? `Plays only ${chosen[0]}. Tap more sections to add them.`
+          : 'Plays the whole song with all repeats. Tap one or more sections to play only those.';
 
       byId('gBpm').textContent = practiceBpm(song);
       byId('gTimes').value = String(state.prefs.songTimes);
       const seconds = Songs.totalBeats(slotsToPlay(song)) * 60 / practiceBpm(song);
-      const last = lastRun(song.id, part);
+      const last = lastRun(song.id, partName(song));
       byId('gLastLine').textContent = `Takes ${Songs.clockText(seconds)}.` + (last ? ` Last time: ${last.clean} of ${last.total} chords clean at ${last.bpm} BPM.` : '');
     }
 
-    // The latest play-along of the same part of a song.
-    function lastRun(id, partName) {
-      return (state.songRuns[id] || []).filter(r => (r.part || null) === partName).pop() || null;
+    // The latest play-along of the same part of a song (named as by partName).
+    function lastRun(id, part) {
+      return (state.songRuns[id] || []).filter(r => (r.part || null) === part).pop() || null;
     }
 
     byId('gTimes').append(...TIMES_CHOICES.map(n => element('option', '', String(n))));
@@ -2680,7 +2684,7 @@
       slots.forEach(({ key }) => { if (key) chords[key] = Songs.withCapo(Music.CHORD_BY_KEY[key], song.capo); });
       run = {
         song, slots, bpm, beatDur, countIn,
-        part,
+        part: partName(song),
         beats: song.beats,
         totalBeats: Songs.totalBeats(slots),
         t0: ctx.currentTime + 0.35,        // AudioContext time of the first count-in click

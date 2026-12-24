@@ -1038,3 +1038,4 @@ button.slot { min-height: 72px; }
 }
 .boot-error[hidden] { display: none; }
 .boot-error p { margin: 0 0 10px; }
+#gPartsLine { margin-top: 6px; }

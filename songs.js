@@ -334,10 +334,10 @@
     return riffs;
   }
 
-  // The chords to play, in order (riffs are left out). part: section index, or null for the whole song (with its
-  // repeats); times: how often to play it.
+  // The chords to play, in order (riffs are left out). parts: indices of the sections to play one
+  // after another, each once, or null for the whole song with its repeats; times: how often.
   // [{ key (null = no chord), beats, start (beat), section (name), bar, bars (in the section) }]
-  function songSlots(song, { part = null, times = 1 } = {}) {
+  function songSlots(song, { parts = null, times = 1 } = {}) {
     const slots = [];
     let start = 0;
     const play = section => section.bars.forEach((bar, i) => bar.forEach(({ key, beats }) => {
@@ -345,7 +345,7 @@
       start += beats;
     }));
     for (let t = 0; t < times; t++) {
-      if (part != null) play(song.sections[part]);
+      if (parts) parts.forEach(index => play(song.sections[index]));
       else song.sections.forEach(section => { for (let r = 0; r < section.repeat; r++) play(section); });
     }
     return slots;

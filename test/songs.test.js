@@ -109,7 +109,7 @@ check('length in beats', [Songs.totalBeats(slots), Songs.totalBeats([])], [36, 0
 check('parts to choose from', Songs.songParts(song), [{ name: 'V', index: 0, bars: 2 }, { name: 'C', index: 1, bars: 3 }]);
 const twoVerses = parse('title: T\n[Verse]\n| G | D |\n[Verse]\n| C | Am |\n[Chorus]\n| F |\n[Verse]');
 check('two different verses get their own names', Songs.songParts(twoVerses).map(p => [p.name, p.index]), [['Verse', 0], ['Verse 2', 1], ['Chorus', 2]]);
-check('playing the second one plays its own chords', Songs.songSlots(twoVerses, { part: 1 }).map(s => [s.key, s.section]), [['C', 'Verse 2'], ['Am', 'Verse 2']]);
+check('playing the second one plays its own chords', Songs.songSlots(twoVerses, { parts: [1] }).map(s => [s.key, s.section]), [['C', 'Verse 2'], ['Am', 'Verse 2']]);
 check('a verse without bars is the first one again', twoVerses.sections[3].bars === twoVerses.sections[0].bars && twoVerses.sections[3].name, 'Verse');
 const partNames = text => Songs.songParts(parse(text)).map(p => p.name);
 check('a "Verse 2" written in the song keeps its name', partNames('title: T\n[Verse]\n| G |\n[Verse]\n| C |\n[Verse 2]\n| D |'), ['Verse', 'Verse 3', 'Verse 2']);
@@ -123,7 +123,14 @@ check('a verse written out again is the same verse', Songs.songParts(writtenOut)
     [{ section: 'A', bars: [[0], [1], [2], [3]] }, { section: null, bars: [[4, 5]] },
       { section: 'B', bars: [[6], [7]] }, { section: 'B', bars: [[8], [9]] }]);
 }
-check('one section, three times (without its own repeat)', Songs.songSlots(song, { part: 0, times: 3 }).map(s => s.key).join(' '), 'G Am D G Am D G Am D');
+{
+  const three = parse('title: T\n[Intro] x2\n| G |\n[Verse] x4\n| Am | D |\n[Chorus]\n| C |');
+  const picked = Songs.songSlots(three, { parts: [0, 2], times: 2 });
+  check('several sections one after another, each once, twice in a row', picked.map(s => [s.key, s.section, s.start]),
+    [['G', 'Intro', 0], ['C', 'Chorus', 4], ['G', 'Intro', 8], ['C', 'Chorus', 12]]);
+  check('...every section starts its own row', Songs.barRows(picked, 4, 4).map(row => row.section), ['Intro', 'Chorus', 'Intro', 'Chorus']);
+}
+check('one section, three times (without its own repeat)', Songs.songSlots(song, { parts: [0], times: 3 }).map(s => s.key).join(' '), 'G Am D G Am D G Am D');
 check('which chord at which beat', [-0.5, 0, 3.9, 4, 6.5, 35.9, 36].map(b => Music.slotAt(slots, b)), [-1, 0, 0, 1, 2, 11, 12]);
 const next = i => { const n = Songs.nextChange(slots, i); return n && [n.slot.key, n.beats]; };
 check('the next different chord and how long it lasts', [0, 1, 6, 7, 11].map(next), [['Am', 2], ['D', 2], [null, 4], [null, 4], null]);
