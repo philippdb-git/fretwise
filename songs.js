@@ -334,6 +334,14 @@
     return riffs;
   }
 
+  // The riffs to play one after another: [{ name, riff }]. parts: indices of the sections, each
+  // once, or null for all of them in the order of the song, with its repeats.
+  function riffOrder(song, parts = null) {
+    if (parts) return parts.map(index => song.sections[index]).map(({ name, riff }) => ({ name, riff }));
+    return song.sections.filter(({ riff }) => riff)
+      .flatMap(({ name, riff, repeat }) => Array.from({ length: repeat }, () => ({ name, riff })));
+  }
+
   // The chords to play, in order (riffs are left out). parts: indices of the sections to play one
   // after another, each once, or null for the whole song with its repeats; times: how often.
   // [{ key (null = no chord), beats, start (beat), section (name), bar, bars (in the section) }]
@@ -602,7 +610,7 @@ E | . . . . . 3 0 . |`,
 
   const api = {
     SCALES, scale, scaleSong,
-    parseSongs, slug, withId, planImport, songParts, songRiffs, songSlots, barRows, totalBeats, chordStretch, nextChange, lengthText,
+    parseSongs, slug, withId, planImport, songParts, songRiffs, riffOrder, songSlots, barRows, totalBeats, chordStretch, nextChange, lengthText,
     expectedStrums, withCapo, clockText, songSummary, makeBackup, readBackup, EXAMPLES, MIN_BPM, MAX_BPM,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

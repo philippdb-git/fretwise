@@ -83,6 +83,9 @@ const beats = text => (r => [r.timed, r.notes.map(n => n.at)])(riffOf(text));
 check('a pickup before the first 1', beats('   4 & 1 & 2 &\nA| 0 2 3 5     |'), [true, [3, 3.5, 4, 4.5]]);
 check('counts that go past the bar: order only', beats('   1 2 3 4 5 6 7 8\nA| 0 . 2 . 3 . 5 .|'), [false, [null, null, null, null]]);
 check('a repeat mark behind the counts', beats('   1 2 3 4   x2\nA| 0 2 3 5 |')[0], true);
+const ordered = parse('[A]\nA|-0-|\n[B] x2\nA|-2-|\n[C]\n| G |\n[A]');
+check('the whole song: every riff in order, with repeats', Songs.riffOrder(ordered).map(r => [r.name, r.riff.notes[0].fret]), [['A', 0], ['B', 2], ['B', 2], ['A', 0]]);
+check('only some sections: each once', Songs.riffOrder(ordered, [0, 1]).map(r => r.name), ['A', 'B']);
 check('two riffs of one name get their own names', Songs.songRiffs(parse('[Riff]\nA|-0-|\n[Riff]\nA|-2-|\n[Riff]')).map(r => r.name), ['Riff', 'Riff 2']);
 check('names', [Riffs.midiName(Riffs.noteMidi(riff.notes[2])), Riffs.midiName(Riffs.noteMidi(riff.notes[2], 2)), Riffs.notePlace(riff.notes[2]), Riffs.notePlace(two.notes[0])],
   ['G', 'A', 'A string, fret 10', 'open low E string']);

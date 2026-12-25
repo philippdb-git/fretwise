@@ -106,6 +106,8 @@ E | 0 . 3 . . . 0 . |
 ```
 `1 e & a` works for sixteenth notes. A string that comes up again, or an empty line, starts the next row.
 Pasted tab may have text around it (chord names, `PM----|`, remarks): it is left out, and the app says how many lines.
+The sections of a riff can be learned one by one, or played one after another as one song. `[Verse]` without tab repeats the
+earlier section, so a list of such headers at the end can hold the order of the song.
 Only standard tuning: tab for drop D and other tunings is refused.
 
 (The remarks behind the bars in the first example are only explanations; comments in a song file go on their own line, starting with `#`.)

@@ -29,7 +29,7 @@
   const NBSP = '\u00a0';
   // Shown in session recordings, so a replay knows which version judged them. Raised by
   // tools/release.js, together with sw.js and index.html.
-  const APP_VERSION = 'v57';
+  const APP_VERSION = 'v58';
 
   // The page and the scripts must be of the same version: an old index.html from the browser's
   // cache lacks elements this script needs. Then fetch the new page and load again, once.
@@ -2363,7 +2363,8 @@
       return [what, ['chord', { key: null }]];
     }
     const readSong = id => (Songs.scale(id) ? Songs.scaleSong(id) : Songs.parseSongs(state.songs[id].text)[0]);
-    const isOn = (which, song) => (which === 'riffs' ? Songs.songRiffs(song).length : Songs.songParts(song).length) > 0;
+    const isOn = (which, song) => (which === 'riffs' ? Songs.songRiffs(song) : Songs.songParts(song)).length > 0;
+    const WHOLE_SONG = 'Whole song';
     const word = () => (shelf === 'riffs' ? 'riff' : 'song');
     const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
     const percent = (n, of) => Math.round(100 * n / Math.max(1, of));
@@ -2398,12 +2399,15 @@
 
     // Rounds of a riff played in total; counted while playing, so stopped ones are in too.
     const riffRounds = (id, name) => Riffs.roundsPlayed(state.riffRounds[id], state.riffRuns[id], name);
+    const totalText = rounds => (rounds ? `Played ${count(rounds, 'time')} in total.` : 'Not played yet.');
     const playedText = rounds => (rounds ? `played ${count(rounds, 'time')}` : 'not played yet');
 
     function lastText(id) {
       const last = (state.songRuns[id] || []).slice(-1)[0];
       if (shelf === 'riffs') {
-        return playedText(Songs.songRiffs(readSong(id)).reduce((sum, { name }) => sum + riffRounds(id, name), 0));
+        const riffs = Songs.songRiffs(readSong(id));
+        const total = riffs.reduce((sum, { name }) => sum + riffRounds(id, name), 0);
+        return riffs.length > 1 && total ? `${count(total, 'section')} played` : playedText(total);
       }
       return last ? `last: ${percent(last.clean, last.total)}% clean` : 'not played yet';
     }
@@ -2459,8 +2463,10 @@
 
     const practiceBpm = song => (state.songs[song.id] || song).bpm || song.bpm;
 
-    // The sections to play, in song order: [{ index, name }]; none means the whole song.
-    const chosenParts = song => Songs.songParts(song).filter(({ name }) => picked.includes(name));
+    // The sections to choose from on this shelf, and the chosen ones, in song order:
+    // [{ index, name }]; none chosen means the whole song.
+    const partsOf = song => (shelf === 'riffs' ? Songs.songRiffs(song) : Songs.songParts(song));
+    const chosenParts = song => partsOf(song).filter(({ name }) => picked.includes(name));
     // What is played, as saved with the results: "Verse", "Intro + Verse", or null for the whole song.
     const partName = song => chosenParts(song).map(({ name }) => name).join(' + ') || null;
 
@@ -2505,19 +2511,19 @@
       sheet.innerHTML = '';
       const shown = new Set();
       song.sections.filter(section => Boolean(section.riff) === (shelf === 'riffs')).forEach(section => {
+        if (section.riff && shown.has(section.riff)) return; // each riff once; the whole song plays its repeats
         const row = element('div', 'song-section');
         row.appendChild(element('span', 'song-section-name', section.name + (section.repeat > 1 ? ` ×${section.repeat}` : '')));
-        if (shown.has(section.riff || section.bars)) {
+        if (shown.has(section.bars)) {
           row.appendChild(element('span', 'fine', 'as before'));
         } else if (section.riff) {
           const tab = element('div', 'tab');
           drawTab(tab, section.riff);
-          const entry = Songs.songRiffs(song).find(other => other.riff === section.riff);
-          const learn = element('button', 'btn primary', `Learn: ${entry.name}`);
+          const learn = element('button', 'btn primary', `Learn: ${section.name}`);
           learn.type = 'button';
-          learn.addEventListener('click', () => startRiff(entry));
-          const total = riffRounds(song.id, entry.name);
-          row.append(tab, element('p', 'fine', total ? `Played ${count(total, 'time')} in total.` : 'Not played yet.'), learn);
+          learn.addEventListener('click', () => startRiff(section.name, [section]));
+          const total = riffRounds(song.id, section.name);
+          row.append(tab, element('p', 'fine', totalText(total)), learn);
           shown.add(section.riff);
         } else {
           const bars = element('div', `song-bars per-${barsPerRow(song)}`);
@@ -2528,19 +2534,31 @@
         sheet.appendChild(row);
       });
 
-      const parts = Songs.songParts(song);
-      byId('gPlayBox').hidden = shelf === 'riffs';
+      // What to play: below the chords, but above the tabs, which can be very long.
+      const riffs = shelf === 'riffs';
+      const parts = partsOf(song);
+      if (riffs) sheet.before(byId('gPlayBox'));
+      else sheet.after(byId('gPlayBox'));
+      byId('gPlayBox').hidden = riffs && parts.length < 2;
       byId('gPartsBox').hidden = parts.length < 2;
+      byId('gRiffPlay').hidden = !riffs;
+      byId('gChordPlay').hidden = riffs;
       const WHOLE = '';
       chips(byId('gParts'), [WHOLE, ...parts.map(p => p.name)], name => (name === WHOLE ? !partName(song) : picked.includes(name)), name => {
         if (name === WHOLE) picked = [];
         else picked = picked.includes(name) ? picked.filter(other => other !== name) : [...picked, name];
         renderSong();
-      }, name => name || 'Whole song');
+      }, name => name || WHOLE_SONG);
       const chosen = chosenParts(song).map(({ name }) => name);
       byId('gPartsLine').textContent = chosen.length > 1 ? `Plays ${chosen.join(', then ')}.`
         : chosen.length ? `Plays only ${chosen[0]}. Tap more sections to add them.`
-          : 'Plays the whole song with all repeats. Tap one or more sections to play only those.';
+          : riffs ? `Plays ${count(Songs.riffOrder(song).length, 'section')} one after another, as written in the song. Tap one or more sections to play only those.`
+            : 'Plays the whole song with all repeats. Tap one or more sections to play only those.';
+      if (riffs) {
+        byId('gRiffStart').textContent = chosen.length > 1 ? 'Play these sections' : chosen.length ? `Play ${chosen[0]}` : 'Play the whole song';
+        byId('gRiffTotal').textContent = totalText(riffRounds(song.id, partName(song) || WHOLE_SONG));
+        return;
+      }
 
       byId('gBpm').textContent = practiceBpm(song);
       byId('gTimes').value = String(state.prefs.songTimes);
@@ -2554,6 +2572,11 @@
       return (state.songRuns[id] || []).filter(r => (r.part || null) === part).pop() || null;
     }
 
+    byId('gRiffStart').addEventListener('click', () => {
+      const song = readSong(openId);
+      const chosen = chosenParts(song);
+      startRiff(partName(song) || WHOLE_SONG, Songs.riffOrder(song, chosen.length ? chosen.map(({ index }) => index) : null), !chosen.length);
+    });
     byId('gTimes').append(...TIMES_CHOICES.map(n => element('option', '', String(n))));
     byId('gTimes').addEventListener('change', e => {
       state.prefs.songTimes = +e.target.value;
@@ -2948,16 +2971,26 @@
       container.innerHTML = `<svg viewBox="0 0 ${VIEW_WIDTH} ${TOP + 5 * GAP + 27}" aria-hidden="true">${parts.join('')}</svg>`;
     }
 
-    // entry: { name, riff } from Songs.songRiffs.
-    async function startRiff(entry) {
+    // Plays riffs one after another. name: as saved with the results; sections: [{ name, riff }];
+    // once: ends after the last note (the whole song) instead of starting again.
+    async function startRiff(name, sections, once = false) {
       if (!(await startMic())) return;
       if (run || riffRun || currentTab !== 'drills' || byId('gSong').hidden) return; // left meanwhile
       const song = readSong(openId);
-      const steps = entry.riff.steps.map(step => step.map(index => entry.riff.notes[index]));
+      const steps = sections.flatMap(({ riff }) => riff.steps.map(step => step.map(index => riff.notes[index])));
+      let from = 0;
+      const parts = sections.map(section => {
+        const part = { name: section.name, riff: section.riff, from, to: from + section.riff.steps.length };
+        from = part.to;
+        return part;
+      });
       const midis = steps.map(step => step.map(note => Riffs.noteMidi(note, song.capo)));
       riffRun = {
-        song, name: entry.name, riff: entry.riff,
-        steps, midis,  // per step: its notes, and how they sound (with the capo)
+        song, name, once,
+        parts,         // the sections: { name, riff, from, to (its steps: from <= index < to) }
+        part: null,    // the one on screen
+        several: parts.some(part => Riffs.hasTogether(part.riff)),
+        steps, midis,  // per step of all sections: its notes, and how they sound (with the capo)
         follower: Riffs.createFollower(Engine.ctx.sampleRate, midis),
         events: [],
         index: 0,      // the step being waited for
@@ -2970,7 +3003,7 @@
       byId('rCapo').textContent = `Capo on fret ${song.capo}`;
       byId('rHeard').textContent = NBSP;
       byId('rHeard').className = 'riff-heard';
-      riffRun.elements = drawTab(byId('rTab'), entry.riff);
+      byId('rEnd').textContent = once ? 'Tap "Finish" to stop earlier.' : 'It starts again by itself.';
       panel('riff');
       window.scrollTo(0, 0);
       showNote();
@@ -2979,32 +3012,56 @@
     const namesOf = midis => midis.map(Riffs.midiName).join(' + ');
     const stringsOf = notes => `${Music.joinWithAnd(notes.map(note => Music.STRING_LABELS[note.string]))} string${notes.length > 1 ? 's' : ''}`;
 
+    const partAt = (parts, index) => parts.find(part => index < part.to);
+
     // The notes to play now, big and in the tab.
     function showNote() {
-      const { index, round, riff, steps, midis, elements } = riffRun;
+      const { index, round, once, parts, several, steps, midis } = riffRun;
       const now = steps[index];
-      byId('rPlace').textContent = `Round ${round + 1} · ${Riffs.hasTogether(riff) ? 'step' : 'note'} ${index + 1} of ${steps.length}`;
+      const next = steps[(index + 1) % steps.length];
+      const part = partAt(parts, index);
+      if (part !== riffRun.part) {
+        riffRun.part = part;
+        riffRun.elements = drawTab(byId('rTab'), part.riff);
+      }
+      const { elements } = riffRun;
+      const { riff } = part;
+      const indexInPart = index - part.from;
+      const stepText = `${several ? 'step' : 'note'} ${indexInPart + 1} of ${riff.steps.length}`;
+      byId('rPlace').textContent = parts.length === 1 ? `Round ${round + 1} · ${stepText}`
+        : `${once ? 'Section' : `Round ${round + 1} · section`} ${parts.indexOf(part) + 1} of ${parts.length}`;
+      byId('rSection').hidden = parts.length === 1;
+      byId('rSection').textContent = `${part.name} · ${stepText}`;
       byId('rNote').textContent = namesOf(midis[index]);
       byId('rNote').classList.toggle('several', now.length > 1);
       byId('rWhere').textContent = now.length > 1 ? `${stringsOf(now)} together` : Riffs.notePlace(now[0]);
       riff.steps.forEach((step, i) => step.forEach(note => {
-        elements[note].classList.toggle('played', i < index);
-        elements[note].classList.toggle('cur', i === index);
+        elements[note].classList.toggle('played', i < indexInPart);
+        elements[note].classList.toggle('cur', i === indexInPart);
       }));
-      drawNeck(byId('rNeck'), riff.notes, now, steps[(index + 1) % steps.length]);
+      drawNeck(byId('rNeck'), [...riff.notes, ...next], now, next); // next may be in the next section
       // Two rows at a time, so everything stays on the screen in a long riff.
-      const page = Math.floor(elements[riff.steps[index][0]].row / ROWS_SHOWN);
+      const page = Math.floor(elements[riff.steps[indexInPart][0]].row / ROWS_SHOWN);
       [...byId('rTab').children].forEach((line, r) => line.classList.toggle('off', Math.floor(r / ROWS_SHOWN) !== page));
     }
 
+    function countRound(id, name) {
+      state.riffRounds[id] = { ...state.riffRounds[id], [name]: riffRounds(id, name) + 1 };
+      save();
+    }
+
     function nextNote() {
+      const { song, name, parts, part, steps, once } = riffRun;
       riffRun.index++;
-      if (riffRun.index === riffRun.steps.length) {
+      if (riffRun.index === part.to) countRound(song.id, part.name);
+      if (riffRun.index === steps.length) {
+        if (parts.length > 1) countRound(song.id, name); // next to its sections
         riffRun.index = 0;
         riffRun.round++;
-        const { song, name } = riffRun;
-        state.riffRounds[song.id] = { ...state.riffRounds[song.id], [name]: riffRounds(song.id, name) + 1 };
-        save();
+        if (once) {
+          finishRiff();
+          return;
+        }
       }
       showNote();
     }
@@ -3024,6 +3081,7 @@
       if (!riffRun || currentTab !== 'drills' || !frame.samples) return;
       recording.add(frame.samples);
       riffRun.follower.feed(frame.samples.data).forEach(event => {
+        if (!riffRun) return; // the song just ended
         // The follower counts on its own; after a skip the screen's place is the right one.
         const { index, midis } = riffRun;
         riffRun.events.push({ ...event, index });
@@ -3052,7 +3110,9 @@
       nextNote();
     });
 
-    byId('rFinish').addEventListener('click', () => {
+    byId('rFinish').addEventListener('click', finishRiff);
+
+    function finishRiff() {
       if (!riffRun) return;
       const finished = riffRun;
       const summary = Riffs.riffSummary(finished.events, finished.steps.length);
@@ -3068,19 +3128,20 @@
       const before = bests.length ? Math.min(...bests) : null;
       runs.push({ at: Date.now(), part: name, notes: summary.notes, rounds: summary.rounds, wrong: summary.wrong, best: summary.best });
       runs.splice(0, runs.length - RUNS_KEPT);
-      addRecent(`${song.title} (${name}): ${count(summary.rounds, 'round')}, ${Riffs.hasTogether(finished.riff) ? `${summary.wrong} not clean at first` : count(summary.wrong, 'wrong note')}`);
+      addRecent(`${song.title} (${name}): ${count(summary.rounds, 'round')}, ${finished.several ? `${summary.wrong} not clean at first` : count(summary.wrong, 'wrong note')}`);
       save();
       renderRiffDone(summary, finished, before);
       panel('riffDone');
       Engine.stop(); // as after a song
       window.scrollTo(0, 0);
-    });
+    }
 
-    function renderRiffDone(summary, { song, name, riff, steps, midis }, before) {
-      const several = Riffs.hasTogether(riff);
+    function renderRiffDone(summary, { song, name, parts, several, steps, midis }, before) {
       byId('rDoneTitle').textContent = `${song.title}: ${name}`;
-      byId('rRounds').textContent = summary.rounds;
-      byId('rRoundsUnit').textContent = summary.rounds === 1 ? 'round' : 'rounds';
+      // Several sections stopped before their end: how far, instead of "0 rounds".
+      const partly = parts.length > 1 && !summary.rounds;
+      byId('rRounds').textContent = partly ? summary.notes : summary.rounds;
+      byId('rRoundsUnit').textContent = partly ? `of ${steps.length} ${several ? 'steps' : 'notes'}` : summary.rounds === 1 ? 'round' : 'rounds';
       byId('rDoneLine').textContent = (several
         ? `${count(summary.notes, 'step')} right, ${summary.wrong} not clean at first. `
         : `${count(summary.notes, 'note')} right, ${count(summary.wrong, 'wrong note')} on the way. `) +
@@ -3093,8 +3154,9 @@
       byId('rBest').textContent = line;
       byId('rBest').hidden = !line;
       const { hardest } = summary;
+      const part = hardest && partAt(parts, hardest.index);
       renderFindings(byId('rTip'), hardest ? [{
-        text: `Hardest ${several ? 'step' : 'note'}: ${several ? 'step' : 'note'} ${hardest.index + 1}, ${namesOf(midis[hardest.index])} ` +
+        text: `Hardest ${several ? 'step' : 'note'}: ${parts.length > 1 ? `${part.name}, ` : ''}${several ? 'step' : 'note'} ${hardest.index - part.from + 1}, ${namesOf(midis[hardest.index])} ` +
           `(${steps[hardest.index].length > 1 ? stringsOf(steps[hardest.index]) : Riffs.notePlace(steps[hardest.index][0])}). It went wrong ${hardest.wrong} times.`,
         tip: several
           ? 'Play just the step before it and this one, slowly, until your fingers find the strings on their own.'
