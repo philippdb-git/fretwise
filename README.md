@@ -61,6 +61,8 @@ With USB debugging on: `adb reverse tcp:8000 tcp:8000`, then open `http://localh
 - If a chord isn't recognized, turn on **Show detection details** in Settings to see what the app hears.
 - After each strumming session a short coach lists up to three findings with a tip each (rushing
   in part of the bar, speeding up, hitting the strings on empty slots, …) and shows the timing per slot.
+- The phone's **Back** button goes up one screen inside the app. On a tab's first screen it takes two
+  presses to leave.
 - Strumming practice only checks timing, not the chord or the strum direction. The phone's sound
   delay (speaker + mic) is measured from the 4 count-in clicks of every session and taken off every
   strum. With headphones the mic can't hear the clicks: use the timing check (strum on 8 clicks) instead.

@@ -29,7 +29,7 @@
   const NBSP = '\u00a0';
   // Shown in session recordings, so a replay knows which version judged them. Raised by
   // tools/release.js, together with sw.js and index.html.
-  const APP_VERSION = 'v59';
+  const APP_VERSION = 'v60';
 
   // The page and the scripts must be of the same version: an old index.html from the browser's
   // cache lacks elements this script needs. Then fetch the new page and load again, once.
@@ -2605,6 +2605,7 @@
       editId = id;
       byId('gEditTitle').textContent = `${id ? 'Edit' : 'Add a'} ${word()}`;
       byId('gText').value = id ? state.songs[id].text : '';
+      byId('gText').defaultValue = byId('gText').value; // to notice unsaved changes, see goUp
       checkText();
       panel('edit');
       window.scrollTo(0, 0);
@@ -4041,6 +4042,55 @@
   });
 
   window.addEventListener('pagehide', () => Practice.finish());
+
+  // ===================================================================== phone's Back button
+  // Back goes up one screen inside the app instead of leaving the page. On a tab's first
+  // screen it says so, and only the next Back leaves.
+  //
+  // The browser only lets a page catch Back while it has history entries of its own. So every
+  // tap fills them up to BACK_STEPS, and each Back uses one. They are added on taps only,
+  // because Chrome skips entries that were added without one.
+  const BACK_STEPS = 4; // the longest way out: song playing, results, song, list
+
+  // Screen or box -> its own button that closes it. The first visible one counts, so boxes
+  // come before the screens they are in.
+  const CLOSE_BUTTONS = {
+    pPicker: 'pEdit',
+    gDeleteConfirm: 'gDeleteNo', sRestoreConfirm: 'sRestoreNo', sResetConfirm: 'sResetNo',
+    mRun: 'mStop', mDone: 'mAgain',
+    oRun: 'oStop', oDone: 'oAgain',
+    gRun: 'gStop', gDone: 'gAgain', gRiff: 'rFinish', gRiffDone: 'rAgain',
+    gEdit: 'gCancelText', gImport: 'gImportNo', gSong: 'gBack',
+    sgRun: 'sgStop', sgCalibDone: 'sgChange', sgDone: 'sgChange',
+  };
+
+  // Closes the innermost open screen or box. Returns false if there is none.
+  function goUp() {
+    const open = Object.keys(CLOSE_BUTTONS).find(id => byId(id).getClientRects().length > 0);
+    if (!open) return false;
+    const text = byId('gText');
+    if (open === 'gEdit' && text.value !== text.defaultValue) toast('Your changes are not saved yet. Tap Save or Cancel.');
+    else byId(CLOSE_BUTTONS[open]).click();
+    return true;
+  }
+
+  const stepInHistory = () => (history.state && history.state.backStep) || 0;
+  let backStep = stepInHistory(); // own entries before the current one; not 0 after a reload
+
+  window.addEventListener('click', e => {
+    if (!e.isTrusted) return; // a click() by the app itself, not a tap
+    while (backStep < BACK_STEPS) history.pushState({ backStep: ++backStep }, '');
+  });
+
+  window.addEventListener('popstate', () => {
+    const wentBack = stepInHistory() < backStep;
+    backStep = stepInHistory();
+    if (!wentBack || goUp()) return;
+    toast('Go back once more to leave Fretwise.');
+    const left = backStep;
+    backStep = 0;
+    if (left) history.go(-left); // use up the other entries, so the next Back really leaves
+  });
 
   // ===================================================================== test harness (?test)
   // Used by the maintainer's browser tests: plays synthetic tones into the analyser
