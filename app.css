@@ -1025,9 +1025,9 @@ button.slot { min-height: 72px; }
   margin: 0 0 8px; padding: 8px; overflow-x: auto; border-radius: 12px; background: var(--bg); border: 1px solid var(--line);
   font: 650 13px/1.6 ui-monospace, "Roboto Mono", Menlo, Consolas, monospace;
 }
-.riff-next { display: flex; align-items: center; justify-content: center; gap: 14px; }
+.riff-next { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 14px; text-align: center; }
 .riff-next .chord-name { font-size: 3rem; line-height: 1; }
-.riff-next .chord-name.several { font-size: 1.9rem; white-space: nowrap; }
+.riff-next .chord-name.several { font-size: 1.9rem; }
 .riff-where { font-size: 1.25rem; font-weight: 700; }
 .riff-heard { display: grid; place-items: center; text-align: center; font-size: 1.05rem; font-weight: 700; min-height: 2.9rem; line-height: 1.25; }
 .riff-heard.good { color: var(--good); font-size: 1.5rem; }

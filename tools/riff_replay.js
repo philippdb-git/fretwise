@@ -10,6 +10,16 @@ const { readWav, describeMic } = require('./wav.js');
 
 const FEED_S = 0.02; // samples per call, about as in the app
 
+// A note, or the notes of a step.
+const namesOf = midis => [].concat(midis).map(Riffs.midiName).join('+');
+
+function eventText({ type, index, midi, missing }, steps) {
+  if (type === 'skip') return '»';
+  if (type === 'right') return '✓' + namesOf(steps[index]);
+  if (missing) return '✗missing ' + namesOf(missing);
+  return '✗' + (midi == null ? '' : namesOf(midi));
+}
+
 function replay(file) {
   const { x, rate, chunks } = readWav(file);
   if (!chunks.fwdb) throw new Error('not a Fretwise recording: ' + file);
@@ -26,7 +36,11 @@ function replay(file) {
     const app = info.events.filter(e => ['right', 'wrong', 'skip'].includes(e.type) && e.t >= from && e.t <= to);
     // The recording may start in the middle of a riff: go on from the note the app was at.
     const first = app.length ? app[0].index : riff.index;
-    const follower = Riffs.createFollower(rate, [...riff.midis.slice(first), ...riff.midis.slice(0, first)]);
+    // Before v59 the lengths of the sections weren't saved: all steps are one section then.
+    let start = 0;
+    const sections = (riff.lengths || [riff.midis.length]).map(length => riff.midis.slice(start, start += length));
+    const follower = Riffs.createFollower(rate, sections);
+    for (let i = 0; i < first; i++) follower.skip();
     const skips = app.filter(e => e.type === 'skip').map(e => e.t);
     const heard = [];
     const hop = Math.round(rate * FEED_S);
@@ -36,11 +50,11 @@ function replay(file) {
         follower.skip();
         heard.push({ type: 'skip', t: t0 + at / rate });
       }
-      follower.feed(x.subarray(at, at + hop)).forEach(e => heard.push({ ...e, t: t0 + (at + hop) / rate }));
+      follower.feed(x.subarray(at, at + hop)).forEach(e => heard.push({ ...e, missing: e.missing && e.missing.map(place => riff.midis[e.index][place]), t: t0 + (at + hop) / rate }));
     }
-    const text = list => list.map(e => ({ right: '✓', wrong: '✗', skip: '»' }[e.type] + (e.missing ? 'missing ' : '') + [].concat(e.missing || e.midis || (e.midi == null ? [] : e.midi)).map(Riffs.midiName).join('+') + '@' + (e.t - t0).toFixed(1))).join(' ') || '(nothing)';
+    const text = list => list.map(e => eventText(e, riff.midis) + '@' + (e.t - t0).toFixed(1)).join(' ') || '(nothing)';
     const tally = list => `${list.filter(e => e.type === 'right').length} right, ${list.filter(e => e.type === 'wrong').length} wrong`;
-    console.log(`\n${riff.song}: ${riff.name} (${riff.midis.map(step => [].concat(step).map(Riffs.midiName).join('+')).join(' ')}), ${(from - t0).toFixed(1)}–${(to - t0).toFixed(1)} s`);
+    console.log(`\n${riff.song}: ${riff.name} (${riff.midis.map(namesOf).join(' ')}), ${(from - t0).toFixed(1)}–${(to - t0).toFixed(1)} s`);
     console.log(`  app:    ${tally(app)}\n    ${text(app)}`);
     console.log(`  replay: ${tally(heard)}\n    ${text(heard)}`);
   });

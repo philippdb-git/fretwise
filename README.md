@@ -19,7 +19,7 @@ strumming practice. It runs in Chrome on Android and keeps progress in the phone
 | `tools/record_takes.py` | Guided recording of real guitar takes into `recordings/` (not in git) |
 | `tools/analyze.js` | Replays `recordings/*.wav` through the app's detection: `node tools/analyze.js` |
 | `tools/onsets.js` | Runs the strum-timing detector over `recordings/*.wav`: `node tools/onsets.js` |
-| `tools/riff_replay.js` | Replays the riffs of a songs recording through the note follower: `node tools/riff_replay.js file.wav` |
+| `tools/riff_replay.js` | Replays the riffs of a songs recording through the riff follower: `node tools/riff_replay.js file.wav` |
 | `tools/chord_replay.js` | Replays a recording of chord practice, a drill or a song through the chord judging: `node tools/chord_replay.js file.wav` |
 | `tools/strum_replay.js` | Replays a strumming debug recording (Settings → Show detection details, then "Save debug recording" after a session): `node tools/strum_replay.js file.wav` |
 
@@ -93,8 +93,8 @@ pattern: D-DU-UDU      (optional, only shown: D down, U up, - no strum, one per 
 Scales (`SCALES` in `songs.js`) are always at the bottom of the Riffs list, and work like riffs.
 
 Riffs are tab in their own section. Notes in one column are played together (fingerpicking).
-The app then checks every note of the step on its own; a note hidden by a ringing lower string an octave below is let through. Normal tab works (`A|-0-2-3h5-|`); with a
-count line above it, the tab is drawn in rhythm (the app still waits for each note, however long it takes):
+The app then checks every note of the step on its own; a note hidden by a ringing lower string an
+octave below is let through. Normal tab works (`A|-0-2-3h5-|`); with a count line above it, the tab is drawn in rhythm (the app still waits for each note, however long it takes):
 
 ```
 title: My riff

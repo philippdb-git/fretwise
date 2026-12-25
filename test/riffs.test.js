@@ -85,6 +85,7 @@ check('counts that go past the bar: order only', beats('   1 2 3 4 5 6 7 8\nA| 0
 check('a repeat mark behind the counts', beats('   1 2 3 4   x2\nA| 0 2 3 5 |')[0], true);
 const ordered = parse('[A]\nA|-0-|\n[B] x2\nA|-2-|\n[C]\n| G |\n[A]');
 check('the whole song: every riff in order, with repeats', Songs.riffOrder(ordered).map(r => [r.name, r.riff.notes[0].fret]), [['A', 0], ['B', 2], ['B', 2], ['A', 0]]);
+check('a section called like the whole song gets another name', Songs.songRiffs(parse('[Whole song]\nA|-0-|')).map(r => r.name), ['Whole song (section)']);
 check('only some sections: each once', Songs.riffOrder(ordered, [0, 1]).map(r => r.name), ['A', 'B']);
 check('two riffs of one name get their own names', Songs.songRiffs(parse('[Riff]\nA|-0-|\n[Riff]\nA|-2-|\n[Riff]')).map(r => r.name), ['Riff', 'Riff 2']);
 check('names', [Riffs.midiName(Riffs.noteMidi(riff.notes[2])), Riffs.midiName(Riffs.noteMidi(riff.notes[2], 2)), Riffs.notePlace(riff.notes[2]), Riffs.notePlace(two.notes[0])],
@@ -128,7 +129,7 @@ function play(midis, { gap = 0.4, ring = 0 } = {}) {
   return x;
 }
 const follow = (midis, sound, rate = SR) => {
-  const follower = Riffs.createNoteFollower(rate, midis);
+  const follower = Riffs.createFollower(rate, [midis]);
   const events = [];
   for (let i = 0; i < sound.length; i += 1920) events.push(...follower.feed(sound.subarray(i, i + 1920)));
   return events;
@@ -168,14 +169,14 @@ const ringing = play([45]).subarray(Math.round(0.9 * SR)); // starts in the midd
 check('one sound counts once, even if it rang before the start', tell(follow([45, 45, 45, 50], ringing)), '+45');
 check('rounds go on', follow([45, 48], play([45, 48, 45, 48])).map(e => `${e.round}.${e.index}`), ['0.0', '0.1', '1.0', '1.1']);
 check('silence and room noise: nothing', follow([45], play([])), []);
-const skipper = Riffs.createNoteFollower(SR, [45, 61, 48]);
+const skipper = Riffs.createFollower(SR, [[45, 61, 48]]);
 const soundOf = play([45, 48]);
 const half = Math.round(1.15 * SR);
 const events = skipper.feed(soundOf.subarray(0, half));
 skipper.skip();
 check('skipping a note', tell([...events, ...skipper.feed(soundOf.subarray(half))]), '+45 +48');
 
-const ringOn = Riffs.createNoteFollower(SR, [45, 47, 45]);
+const ringOn = Riffs.createFollower(SR, [[45, 47, 45]]);
 const long = play([45], { gap: 1.2 });
 const firstPart = ringOn.feed(long.subarray(0, half));
 ringOn.skip();
@@ -195,7 +196,7 @@ function pickSteps(steps, gap = 1) {
   return x;
 }
 const followSteps = (steps, x, rate = SR) => {
-  const follower = Riffs.createFollower(rate, steps);
+  const follower = Riffs.createFollower(rate, [steps]);
   const all = [];
   for (let i = 0; i < x.length; i += 1920) all.push(...follower.feed(x.subarray(i, i + 1920)));
   return all;
@@ -205,19 +206,34 @@ const chordC = [[48], [55, 60], [52], [55, 60]];
 check('a picked C chord', tellSteps(followSteps(chordC, pickSteps(chordC))), '+48 +55/60 +52 +55/60');
 check('...twice as fast', tellSteps(followSteps(chordC, pickSteps(chordC, 0.5))), '+48 +55/60 +52 +55/60');
 check('four strings at once', tellSteps(followSteps([[45, 52, 57, 61], [40, 47]], pickSteps([[45, 52, 57, 61], [40, 47]]))), '+45/52/57/61 +40/47');
-check('a missing note is named, and may be picked on its own', tellSteps(followSteps([[52], [55, 59]], pickSteps([[52], [55], [59]], 1.2))), '+52 ?59 +55/59');
+check('a missing note is named, and may be picked on its own', tellSteps(followSteps([[52], [55, 59]], pickSteps([[52], [55], [59]], 1.2))), '+52 ?1 +55/59');
 check('another string doesn\'t count', tellSteps(followSteps([[55, 59], [50]], pickSteps([[55, 59], [45], [50]]))), '+55/59 ! +50');
 check('silence: nothing', followSteps(chordC, pickSteps([])), []);
 {
   const x = pickSteps([[48], [52]], 1.5);
-  const follower = Riffs.createFollower(SR, [[48], [55, 60], [52]]);
+  const follower = Riffs.createFollower(SR, [[[48], [55, 60], [52]]]);
   const cut = Math.round(1.6 * SR);
   const first = follower.feed(x.subarray(0, cut));
   follower.skip();
   check('skipping a step', tellSteps([...first, ...follower.feed(x.subarray(cut))]), '+48 +52');
 }
-check('two strings with the same note, and notes above the measured range', tellSteps(followSteps([[59, 59], [90, 71]], pickSteps([[59], [78, 71]]))), '+59 +78/71');
-check('single notes keep the note follower', followSteps([[45], 48], play([45, 48])).map(e => e.midi), [45, 48]);
+check('two strings with the same note, and notes above the measured range', tellSteps(followSteps([[59, 59], [90, 71]], pickSteps([[59], [78, 71]]))), '+59/59 +78/71');
+// Sections with single notes and with several take turns; each has its own judge.
+const turns = [[45, 48, 50], [[45, 57], [52], [55, 60]], [60, 62]];
+const followSections = (sections, x) => {
+  const follower = Riffs.createFollower(SR, sections);
+  const all = [];
+  for (let i = 0; i < x.length; i += 1920) all.push(...follower.feed(x.subarray(i, i + 1920)));
+  return all;
+};
+const turnSteps = turns.flat().map(step => [].concat(step));
+for (const gap of [1, 0.5]) {
+  check(`sections of both kinds, twice, ${gap} s apart`, followSections(turns, pickSteps([...turnSteps, ...turnSteps], gap)).map(e => `${e.type} ${e.round}/${e.index}`),
+    [0, 1].flatMap(round => turnSteps.map((_, i) => `right ${round}/${i}`)));
+}
+check('the last note ringing on is not the first of the next section', followSections([[[45, 57], [48]], [48, 50]], pickSteps([[45, 57], [48]])).length, 2);
+check('one big piece of sound is the same as many small ones', followSections(turns, pickSteps(turnSteps)).length, Riffs.createFollower(SR, turns).feed(pickSteps(turnSteps)).length);
+check('single notes have the note judge', followSteps([[45], 48], play([45, 48])).map(e => e.midi), [45, 48]);
 
 // ---------------------------------------------------------------- scales in the app
 console.log('\nScales');
@@ -273,7 +289,7 @@ const pickedC = fingerpicked('fingerpick_C.wav', chordC);
 if (pickedC) {
   check('picked C chord: all 20 steps, no false alarm', pickedC, { right: 20, wrong: 0, missing: '' });
   check('picked Am chord: the same', fingerpicked('fingerpick_Am.wav', [[45], [57, 60], [52], [57, 60]]), { right: 20, wrong: 0, missing: '' });
-  check('C chord without the B string: missing every time', (r => [r.right, r.missing])(fingerpicked('fingerpick_C_noB.wav', chordC)), [1, new Array(8).fill('60').join(' ')]);
+  check('C chord without the B string: missing every time', (r => [r.right, r.missing])(fingerpicked('fingerpick_C_noB.wav', chordC)), [1, new Array(8).fill('1').join(' ')]);
 } else console.log('skipped: recordings/fingerpick_C.wav is not here');
 
 // Come As You Are: low E and A string, the B ringing on into the low Es.
@@ -302,16 +318,17 @@ const right = (time, index) => ({ type: 'right', index, time });
 const wrong = index => ({ type: 'wrong', index, time: 0 });
 check('rounds, fastest round, hardest note',
   Riffs.riffSummary([right(1, 0), wrong(1), right(3, 1), right(4, 2), right(6, 0), wrong(1), right(7, 1), right(8, 2), right(9, 0)], 3),
-  { notes: 7, rounds: 2, wrong: 2, best: 2, hardest: { index: 1, wrong: 2 } });
+  { notes: 7, rounds: 2, wrong: 2, unclean: 2, best: 2, hardest: { index: 1, wrong: 2 } });
 const skip = index => ({ type: 'skip', index });
 check('a skipped note keeps the rounds in step, but that round is not the fastest',
   (s => [s.notes, s.rounds, s.best])(Riffs.riffSummary([right(1, 0), skip(1), right(2, 2), right(5, 0), right(6, 1), right(8, 2)], 3)), [5, 2, 3]);
-check('one wrong note is no pattern', Riffs.riffSummary([wrong(0), right(1, 0)], 2), { notes: 1, rounds: 0, wrong: 1, best: null, hardest: null });
+check('several tries at one step make one unclean step', (s => [s.wrong, s.unclean])(Riffs.riffSummary([wrong(0), wrong(0), wrong(0), right(1, 0), right(2, 1)], 2)), [3, 1]);
+check('one wrong note is no pattern', Riffs.riffSummary([wrong(0), right(1, 0)], 2), { notes: 1, rounds: 0, wrong: 1, unclean: 1, best: null, hardest: null });
 const savedRuns = [{ part: 'Riff', rounds: 3 }, { part: 'Outro', rounds: 5 }, { part: 'Riff', rounds: 2 }];
 check('total rounds: the saved total counts', Riffs.roundsPlayed({ Riff: 80 }, savedRuns, 'Riff'), 80);
 check('...without one, the saved runs of that riff are added up', Riffs.roundsPlayed({ Outro: 9 }, savedRuns, 'Riff'), 5);
 check('...never played', Riffs.roundsPlayed(undefined, undefined, 'Riff'), 0);
-check('nothing played', Riffs.riffSummary([], 3), { notes: 0, rounds: 0, wrong: 0, best: null, hardest: null });
+check('nothing played', Riffs.riffSummary([], 3), { notes: 0, rounds: 0, wrong: 0, unclean: 0, best: null, hardest: null });
 
 console.log(fail ? `\n${fail} checks failed` : '\nall riff checks passed');
 process.exit(fail ? 1 : 0);

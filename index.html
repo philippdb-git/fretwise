@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-version="v58">
+<html lang="en" data-version="v59">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=58">
+<link rel="stylesheet" href="app.css?v=59">
 </head>
 <body>
 <header class="topbar">
@@ -223,32 +223,32 @@
         <p class="song-capo" id="gCapo" hidden></p>
         <div class="song-sheet" id="gSheet"></div>
         <div class="setup" id="gPlayBox">
-        <div id="gPartsBox">
-          <span class="lbl">Play</span>
-          <div class="chips" id="gParts"></div>
-          <p class="fine" id="gPartsLine"></p>
-        </div>
-        <div id="gRiffPlay">
-          <button class="btn primary wide" id="gRiffStart" type="button">Play as one song</button>
-          <p class="fine" id="gRiffTotal"></p>
-        </div>
-        <div class="setup" id="gChordPlay">
-        <div class="controls">
-          <div class="stepper">
-            <span class="lbl">Tempo</span>
-            <button type="button" class="step" data-gbpm="-5" aria-label="Slower">−</button>
-            <output id="gBpm">80</output><span class="unit">BPM</span>
-            <button type="button" class="step" data-gbpm="5" aria-label="Faster">+</button>
+          <div id="gPartsBox">
+            <span class="lbl">Play</span>
+            <div class="chips" id="gParts"></div>
+            <p class="fine" id="gPartsLine"></p>
           </div>
-          <div class="stepper">
-            <span class="lbl">Times in a row</span>
-            <select id="gTimes"></select>
+          <div id="gRiffPlay" hidden>
+            <button class="btn primary wide" id="gRiffStart" type="button"></button>
+            <p class="fine" id="gRiffTotal"></p>
           </div>
-        </div>
-        <button class="btn primary wide" id="gStart" type="button">Play along</button>
-        <p class="fine">Strum once down on every click. The app checks your timing and every chord.</p>
-        <p class="fine" id="gLastLine"></p>
-        </div>
+          <div class="setup" id="gChordPlay">
+            <div class="controls">
+              <div class="stepper">
+                <span class="lbl">Tempo</span>
+                <button type="button" class="step" data-gbpm="-5" aria-label="Slower">−</button>
+                <output id="gBpm">80</output><span class="unit">BPM</span>
+                <button type="button" class="step" data-gbpm="5" aria-label="Faster">+</button>
+              </div>
+              <div class="stepper">
+                <span class="lbl">Times in a row</span>
+                <select id="gTimes"></select>
+              </div>
+            </div>
+            <button class="btn primary wide" id="gStart" type="button">Play along</button>
+            <p class="fine">Strum once down on every click. The app checks your timing and every chord.</p>
+            <p class="fine" id="gLastLine"></p>
+          </div>
         </div>
         <button class="link-btn song-delete" id="gDelete" type="button">Delete this song</button>
         <div id="gDeleteConfirm" class="confirm" hidden>
@@ -513,10 +513,10 @@ E|-0-3-----|</pre>
 
 <div id="toast" class="toast" role="status" hidden></div>
 
-<script src="music.js?v=58"></script>
-<script src="riffs.js?v=58"></script>
-<script src="songs.js?v=58"></script>
-<script src="app.js?v=58"></script>
+<script src="music.js?v=59"></script>
+<script src="riffs.js?v=59"></script>
+<script src="songs.js?v=59"></script>
+<script src="app.js?v=59"></script>
   <!-- Shown only when app.js didn't run to its end. -->
   <div id="bootError" class="boot-error" hidden>
     <p><b>The app didn't load completely.</b> Your songs and progress are safe on this device.</p>

@@ -223,7 +223,7 @@
   // 2. Following the notes: wait for each one
   // ======================================================================
   // Two parts: the note meter measures the sound and knows nothing about the riff; the note
-  // follower knows the riff and decides what counts. Tuned on the real recordings in
+  // judge knows the riff and decides what counts. Tuned on the real recordings in
   // test/riffs.test.js.
 
   const HOP = 1024;             // samples between two pitch readings (21 ms at 48 kHz)
@@ -444,24 +444,53 @@
     };
   }
 
-  // midis: the notes of the riff, played round after round. feed(samples) takes all mic
-  // samples in order and returns what happened:
-  //   { type: 'right', index, round, midi, time } or { type: 'wrong', index, round, midi, time }
-  // (time in seconds of audio fed). Lenient on purpose: the right note in any octave counts,
-  // and so does any way of getting to a note (picked, hammered, slid).
-  function createNoteFollower(sampleRate, midis) {
+  // What the judges below listen with. feed(samples) takes all mic samples in order and calls
+  // onHop after every HOP of them, once there is enough sound to measure.
+  const ATTACKS_KEPT = 10;
+  function createEar(sampleRate, onHop) {
     const detector = Music.createOnsetDetector(sampleRate, { refractory: 0.1 });
     const meter = createNoteMeter(sampleRate);
     const hop = new Float32Array(HOP);
     let inHop = 0;
+    const ear = {
+      meter,
+      attacks: [],  // times of the latest attacks, newest last
+      pitch: null,  // the latest pitch reading (MIDI, or null)
+      feed(samples) {
+        for (let i = 0; i < samples.length; i++) {
+          hop[inHop++] = samples[i];
+          meter.add(samples[i]);
+          if (inHop < HOP) continue;
+          inHop = 0;
+          detector.process(hop).forEach(onset => ear.attacks.push(onset.sample / sampleRate));
+          ear.attacks.splice(0, ear.attacks.length - ATTACKS_KEPT);
+          if (!meter.ready) continue;
+          ear.pitch = meter.readPitch();
+          onHop();
+        }
+      },
+    };
+    return ear;
+  }
+
+  // Judges one note after another. midis: the notes, played round after round. since: when the
+  // sound of the step before them (judged by another judge) started; what still rings from it
+  // doesn't count. A judge has:
+  //   listen(): after every hop: what happened, or null. Here { type: 'right' or 'wrong', midi, time }
+  //   skip(): moves on without the note
+  //   doneAt: when the sound of the last finished step started
+  // Lenient on purpose: the right note in any octave counts, and so does any way of getting to
+  // a note (picked, hammered, slid).
+  function createNoteJudge(ear, midis, since = -Infinity) {
+    const { meter } = ear;
     let readings = [];         // the latest pitches (MIDI, or null), newest last
     let position = 0;          // notes played right so far
     let attack = -Infinity;    // time of the latest attack
     let picked = null;         // what it added: { attack, share: note -> how much it rose (1 = most) }
     let repick = -Infinity;    // the latest attack known to have picked the same note again
     let last = null;           // the last right note: { midi (as heard, maybe in another octave), at, db (of its pick, null until measured) }
-    let usedAttack = -Infinity; // the attack that belongs to the last right note
-    let afterSkip = false;     // a skipped note: what still rings doesn't count
+    let usedAttack = since;    // the attack that belongs to the last right note
+    let afterSkip = since > -Infinity; // after a skipped note, or another judge's: what still rings doesn't count
     let reported = null;       // wrong note already reported for this attack: { midi, attack }
 
     // Whether the latest attack picked the note that was ringing already.
@@ -530,12 +559,11 @@
       reported = null;
     }
 
-    // After every HOP samples: one more pitch reading, then what it means.
-    function endHop(events) {
-      detector.process(hop).forEach(onset => { attack = onset.sample / sampleRate; });
+    // One more pitch reading, then what it means.
+    function listen() {
       const time = meter.time;
-      if (!meter.ready) return;
-      readings.push(meter.readPitch());
+      if (ear.attacks.length) attack = ear.attacks[ear.attacks.length - 1];
+      readings.push(ear.pitch);
       if (readings.length > PASSING_READINGS) readings.shift();
       // Once enough was heard after an attack: which note it added, and how loud the last one was.
       if (attack > -Infinity && (!picked || picked.attack !== attack) && meter.heardAfter(time, attack)) {
@@ -546,10 +574,8 @@
       const now = situation();
       if (now.repeats && now.newAttack && repick !== attack && pickedAgain(time)) repick = attack;
 
-      const place = { index: position % midis.length, round: Math.floor(position / midis.length) };
       const right = rightNote(now);
       if (right != null) {
-        events.push({ type: 'right', ...place, midi: now.wanted, time });
         // Without an attack of its own (a slide, or already ringing at the start), this moment
         // stands in for it, so the same sound can't count twice. Its pick may still follow: a
         // finger landing on the string can sound the note just before.
@@ -558,33 +584,21 @@
         last = { midi: right, at: own ? attack : time - RISE_WINDOW_S, db: null };
         afterSkip = false;
         moveOn();
-        return;
+        return { type: 'right', midi: now.wanted, time };
       }
       const wrong = wrongNote(now);
-      if (wrong != null) {
-        reported = { midi: wrong, attack };
-        events.push({ type: 'wrong', ...place, midi: wrong, time });
-      }
+      if (wrong == null) return null;
+      reported = { midi: wrong, attack };
+      return { type: 'wrong', midi: wrong, time };
     }
 
     return {
-      // Moves on without the note (it isn't recognised, or too hard for now).
+      listen,
+      get doneAt() { return usedAttack; },
       skip() {
         usedAttack = meter.time;
         afterSkip = true;
         moveOn();
-      },
-      feed(samples) {
-        const events = [];
-        for (let i = 0; i < samples.length; i++) {
-          hop[inHop++] = samples[i];
-          meter.add(samples[i]);
-          if (inHop === HOP) {
-            inHop = 0;
-            endHop(events);
-          }
-        }
-        return events;
       },
     };
   }
@@ -601,8 +615,7 @@
 
   const PICK_GAP_S = 0.15;         // two picks are at least this far apart
   const PICK_SEEN_S = 0.06;        // a rising note is noticed about this long after its pick
-  const PICK_WINDOW_S = 0.2;       // sound compared before and after a pick
-  const PICK_MIN_WINDOW_S = 0.08;  // when the next pick comes sooner: at least this much
+  const PICK_WINDOW_S = 0.2;       // sound compared before and after a pick (less when the next one comes sooner)
   const PICK_RISE_DB = 6;          // a picked note gets this much louder
   const PICK_AGAIN_RISE_DB = 3;    // enough when everything in the step was ringing loudly already
   const PICK_BELOW_DB = 30;        // and isn't further than this below the loudest note of the pick
@@ -614,23 +627,20 @@
   const MISSING_AFTER_S = 0.7;     // wait this long for the rest of a step before naming what is missing
   const OVERTONES = [12, 19, 24, 28, 31, 36]; // semitones from a note to its overtones
 
-  // played: the notes to play at once, step after step: [[midi, ...], ...]. The same interface as
-  // createNoteFollower, with step for note:
-  //   { type: 'right', index, round, midis, time }
-  //   { type: 'wrong', index, round, time } when something else was picked, or
-  //   { type: 'wrong', index, round, missing: [midi, ...], time } when only a part was heard.
+  // played: the notes to play at once, step after step: [[midi, ...], ...]. A judge like
+  // createNoteJudge, with step for note. It hears:
+  //   { type: 'right', midis, time }
+  //   { type: 'wrong', time } when something else was picked, or
+  //   { type: 'wrong', missing, time } when only a part was heard (missing: places in the step)
   // The notes of a step may also come one after another.
-  function createPickFollower(sampleRate, played) {
-    // Above the highest note measured (only with a capo): its octave below. Two strings may
-    // play the same note.
-    const steps = played.map(notes => [...new Set(notes.map(midi => (midi > RISE_HIGH ? midi - 12 : midi)))]);
-    const detector = Music.createOnsetDetector(sampleRate, { refractory: 0.1 });
-    const meter = createNoteMeter(sampleRate);
-    const hop = new Float32Array(HOP);
-    let inHop = 0;
+  function createPickJudge(ear, played, since = -Infinity) {
+    const { meter } = ear;
+    // Above the highest note measured (only with a capo): its octave below.
+    const steps = played.map(notes => notes.map(midi => (midi > RISE_HIGH ? midi - 12 : midi)));
     let position = 0;       // steps done so far
     const waiting = [];     // attacks not judged yet (seconds)
-    let latest = -Infinity; // the latest attack
+    let latest = since;     // the latest attack
+    let doneAt = since;     // the pick that finished the last step
     let heard = new Set();  // notes of this step heard so far
     let hidden = new Set(); // notes of this step that couldn't be heard at its latest pick
     let partSince = null;   // when a part of the step was heard
@@ -638,7 +648,6 @@
     let ignoreUntil = -Infinity; // attacks before this belong to a skipped step
 
     const wanted = () => steps[position % steps.length];
-    const place = () => ({ index: position % steps.length, round: Math.floor(position / steps.length) });
     const belongsTo = (midi, notes) => notes.some(note => note === midi || OVERTONES.includes(midi - note));
 
     function moveOn() {
@@ -653,9 +662,7 @@
     // The note that stands out in a pick (it may be an overtone), or null.
     function standsOut(tones, loudest) {
       const rise = midi => riseOf(tones[midi]);
-      // Next to a loud note, its neighbours a semitone away seem to sound too: only peaks count.
-      const isPeak = midi => [midi - 1, midi + 1].every(next => !tones[next] || tones[midi].after >= tones[next].after);
-      const risen = Object.keys(tones).map(Number).filter(midi => rise(midi) >= PICK_RISE_DB && isPeak(midi));
+      const risen = Object.keys(tones).map(Number).filter(midi => rise(midi) >= PICK_RISE_DB);
       // The loudest of the notes that rose about as much as any loud one: a string that only swings
       // along can be loud too, but it rises less.
       const loud = risen.filter(midi => tones[midi].after >= loudest - PICK_LOUD_DB);
@@ -664,42 +671,42 @@
         .reduce((a, b) => (a == null || tones[b].after > tones[a].after ? b : a), null);
     }
 
-    // What one pick at time `at` added. seconds: how much of it can be compared.
-    function judge(at, seconds, events) {
+    // What one pick at time `at` added: an event, or null. seconds: how much of it can be compared.
+    function judge(at, seconds) {
       const notes = wanted();
       const time = meter.time;
       const tones = meter.tonesAround(at, seconds);
       const rise = midi => riseOf(tones[midi]);
       const loudest = Math.max(...Object.values(tones).map(tone => tone.after));
-      if (loudest < meter.peakDb - PICK_BELOW_PEAK_DB) return; // a noise
+      if (loudest < meter.peakDb - PICK_BELOW_PEAK_DB) return null; // a noise
 
       const top = standsOut(tones, loudest);
       if (top != null && !belongsTo(top, notes)) {
         // Soft noises, and the step before still ringing or wobbling, aren't worth a message.
         const before = position ? steps[(position - 1) % steps.length] : [];
-        if (loudest >= stepDb - WRONG_BELOW_STEP_DB && !belongsTo(top, before)) events.push({ type: 'wrong', ...place(), time });
-        return;
+        return loudest >= stepDb - WRONG_BELOW_STEP_DB && !belongsTo(top, before) ? { type: 'wrong', time } : null;
       }
       hidden = new Set(notes.filter(note => tones[note].before >= loudest - HIDDEN_BELOW_DB));
       const enough = Math.max(PICK_RISE_DB, top == null ? 0 : PICK_RISE_SHARE * rise(top));
       notes.forEach(note => {
         if (rise(note) >= enough && tones[note].after >= loudest - PICK_BELOW_DB) heard.add(note);
       });
-      const again = hidden.size === notes.length
+      const again = notes.every(note => hidden.has(note))
         && (notes.some(note => rise(note) >= PICK_AGAIN_RISE_DB) || meter.clickAt(at) >= REPEAT_CLICK_DB);
       if (again || (heard.size && notes.every(note => heard.has(note) || hidden.has(note)))) {
-        events.push({ type: 'right', ...place(), midis: notes, time });
         stepDb = loudest;
+        doneAt = at;
         moveOn();
-      } else if (heard.size) partSince = at;
+        return { type: 'right', midis: notes, time };
+      }
+      if (heard.size) partSince = at;
+      return null;
     }
 
-    function endHop(events) {
-      const add = at => { if (at > latest + PICK_GAP_S) waiting.push(latest = at); };
-      detector.process(hop).forEach(onset => add(onset.sample / sampleRate));
+    function listen() {
       const time = meter.time;
-      if (!meter.ready) return;
-      meter.readPitch(); // keeps track of the loudest sound
+      const add = at => { if (at > latest + PICK_GAP_S) waiting.push(latest = at); };
+      ear.attacks.forEach(add);
       // A bass note under ringing high strings hardly makes the whole sound louder, so the
       // detector misses it: look at the wanted notes themselves too.
       if (time > latest + PICK_GAP_S + PICK_SEEN_S && wanted().some(note => {
@@ -712,56 +719,99 @@
         const seconds = Math.min(PICK_WINDOW_S, until - at - RISE_AFTER_S);
         if (time < at + RISE_AFTER_S + seconds) break;
         waiting.shift();
-        if (at >= ignoreUntil) judge(at, Math.max(PICK_MIN_WINDOW_S, seconds), events);
+        const event = at >= ignoreUntil ? judge(at, seconds) : null;
+        if (event) return event;
       }
-      if (partSince != null && !waiting.length && time > partSince + MISSING_AFTER_S) {
-        events.push({ type: 'wrong', ...place(), missing: wanted().filter(note => !heard.has(note) && !hidden.has(note)), time });
-        partSince = null;
-      }
+      if (partSince == null || waiting.length || time <= partSince + MISSING_AFTER_S) return null;
+      partSince = null;
+      const missing = wanted().flatMap((note, place) => (heard.has(note) || hidden.has(note) ? [] : [place]));
+      return { type: 'wrong', missing, time };
     }
 
     return {
+      listen,
+      get doneAt() { return doneAt; },
       skip() {
-        ignoreUntil = meter.time;
+        doneAt = ignoreUntil = meter.time;
+        moveOn();
+      },
+    };
+  }
+
+  // ======================================================================
+  // 4. Following a riff, or several one after another
+  // ======================================================================
+  // Sections played one note at a time have the note judge (it also hears slides and hammer-ons),
+  // those with several notes at once the pick judge.
+
+  // sections: [[step, ...], ...], a step is [midi, ...] or just a midi. They are played in order,
+  // round after round. feed(samples) takes all mic samples in order and returns what happened:
+  // the judge's events, each with index (the step, counted over all sections) and round.
+  // Times are seconds of audio fed.
+  function createFollower(sampleRate, sections) {
+    const groups = []; // neighbouring sections with the same judge: { together, steps }
+    sections.forEach(section => {
+      const steps = section.map(step => [].concat(step));
+      const together = steps.some(notes => notes.length > 1);
+      const last = groups[groups.length - 1];
+      if (last && last.together === together) last.steps.push(...steps);
+      else groups.push({ together, steps });
+    });
+    const count = groups.reduce((sum, { steps }) => sum + steps.length, 0);
+    const judgeFor = ({ together, steps }, since) => (together
+      ? createPickJudge(ear, steps, since)
+      : createNoteJudge(ear, steps.map(notes => notes[0]), since));
+
+    let done = 0;     // steps finished or skipped
+    let group = 0;    // the group being played
+    let inGroup = 0;  // its steps finished or skipped
+    let events = [];
+    const ear = createEar(sampleRate, () => {
+      const event = judge.listen();
+      if (!event) return;
+      events.push({ ...event, index: done % count, round: Math.floor(done / count) });
+      if (event.type === 'right') moveOn();
+    });
+    let judge = judgeFor(groups[0]);
+
+    function moveOn() {
+      done++;
+      inGroup++;
+      if (groups.length === 1 || inGroup < groups[group].steps.length) return;
+      group = (group + 1) % groups.length;
+      inGroup = 0;
+      judge = judgeFor(groups[group], judge.doneAt);
+    }
+
+    return {
+      // Moves on without the step (it isn't recognised, or too hard for now).
+      skip() {
+        judge.skip();
         moveOn();
       },
       feed(samples) {
-        const events = [];
-        for (let i = 0; i < samples.length; i++) {
-          hop[inHop++] = samples[i];
-          meter.add(samples[i]);
-          if (inHop === HOP) {
-            inHop = 0;
-            endHop(events);
-          }
-        }
+        events = [];
+        ear.feed(samples);
         return events;
       },
     };
   }
 
-  // The follower for a riff: steps as for createPickFollower (a single note may be a plain number).
-  // Riffs played one note at a time keep createNoteFollower: it also hears slides and hammer-ons.
-  function createFollower(sampleRate, steps) {
-    const lists = steps.map(step => [].concat(step));
-    return lists.every(notes => notes.length === 1)
-      ? createNoteFollower(sampleRate, lists.map(notes => notes[0]))
-      : createPickFollower(sampleRate, lists);
-  }
-
   // ======================================================================
-  // 4. Summary
+  // 5. Summary
   // ======================================================================
 
   const HARDEST_MIN_WRONG = 2;
 
   // events: everything from the follower, plus { type: 'skip', index } for skipped notes;
   // count: notes (or steps) per round. A round with a skipped note counts, but not as the fastest.
-  // { notes (right ones), rounds (complete), wrong, best (fastest round in s, from its first to
+  // { notes (right ones), rounds (complete), wrong, unclean (right steps that went wrong before,
+  //   however often), best (fastest round in s, from its first to
   //   its last note, or null), hardest: { index, wrong } or null }
   function riffSummary(events, count) {
     const right = events.filter(event => event.type === 'right');
     const wrong = events.filter(event => event.type === 'wrong');
+    const unclean = events.filter((event, i) => event.type === 'right' && i > 0 && events[i - 1].type === 'wrong');
     const steps = events.filter(event => event.type !== 'wrong');
     const rounds = Math.floor(steps.length / count);
     let best = null;
@@ -775,7 +825,7 @@
     wrong.forEach(event => perNote[event.index]++);
     const most = Math.max(0, ...perNote);
     return {
-      notes: right.length, rounds, wrong: wrong.length, best,
+      notes: right.length, rounds, wrong: wrong.length, unclean: unclean.length, best,
       hardest: most >= HARDEST_MIN_WRONG ? { index: perNote.indexOf(most), wrong: most } : null,
     };
   }
@@ -790,7 +840,7 @@
   // Whether a riff has steps with several notes.
   const hasTogether = riff => riff.steps.some(step => step.length > 1);
 
-  const api = { hasTogether, isTabLine, looksLikeNotes, isOtherTuning, TUNING_MESSAGE, parseTab, tabLayout, fretRange, noteMidi, midiName, notePlace, createNoteFollower, createPickFollower, createFollower, riffSummary, roundsPlayed };
+  const api = { hasTogether, isTabLine, looksLikeNotes, isOtherTuning, TUNING_MESSAGE, parseTab, tabLayout, fretRange, noteMidi, midiName, notePlace, createFollower, riffSummary, roundsPlayed };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Riffs = api;
 })(typeof window !== 'undefined' ? window : globalThis);

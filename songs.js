@@ -125,11 +125,13 @@
 
     music.forEach(line => {
       const text = line.text.trim();
+      // "Whole song" is what the app calls all sections together.
       const header = /^\[([^\]]+)\]\s*(?:\(?[x×]\s*(\d+)\)?)?$/i.exec(text);
       if (header) {
         const repeat = header[2] ? wholeNumber(header[2], 1, MAX_REPEAT) : 1;
         if (repeat == null) fail(line, `A section can repeat 1 to ${MAX_REPEAT} times.`);
-        sections.push({ name: header[1].trim(), repeat: repeat || 1, bars: [], tab: [], line });
+        const name = header[1].trim();
+        sections.push({ name: /^whole song$/i.test(name) ? `${name} (section)` : name, repeat: repeat || 1, bars: [], tab: [], line });
         return;
       }
       if (Riffs.isTabLine(line.text)) {
