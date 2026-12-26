@@ -328,6 +328,9 @@ const savedRuns = [{ part: 'Riff', rounds: 3 }, { part: 'Outro', rounds: 5 }, { 
 check('total rounds: the saved total counts', Riffs.roundsPlayed({ Riff: 80 }, savedRuns, 'Riff'), 80);
 check('...without one, the saved runs of that riff are added up', Riffs.roundsPlayed({ Outro: 9 }, savedRuns, 'Riff'), 5);
 check('...never played', Riffs.roundsPlayed(undefined, undefined, 'Riff'), 0);
+check('the section shown next: starts again after the last one', [0, 1, 2].map(i => Riffs.sectionAfter(i, 3, false)), [1, 2, 0]);
+check('...played once: nothing after the last one', [0, 1, 2].map(i => Riffs.sectionAfter(i, 3, true)), [1, 2, null]);
+check('...a single section: itself again', [Riffs.sectionAfter(0, 1, false), Riffs.sectionAfter(0, 1, true)], [0, null]);
 check('nothing played', Riffs.riffSummary([], 3), { notes: 0, rounds: 0, wrong: 0, unclean: 0, best: null, hardest: null });
 
 console.log(fail ? `\n${fail} checks failed` : '\nall riff checks passed');

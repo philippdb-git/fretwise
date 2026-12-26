@@ -29,7 +29,7 @@
   const NBSP = '\u00a0';
   // Shown in session recordings, so a replay knows which version judged them. Raised by
   // tools/release.js, together with sw.js and index.html.
-  const APP_VERSION = 'v61';
+  const APP_VERSION = 'v62';
 
   // The page and the scripts must be of the same version: an old index.html from the browser's
   // cache lacks elements this script needs. Then fetch the new page and load again, once.
@@ -2329,7 +2329,8 @@
     const RUNS_KEPT = 50;          // play-alongs remembered per song
     const STOP_MIN_CHORDS = 4;     // stopping after this many chords still shows a summary
     const TIMES_CHOICES = [1, 2, 4, 8];
-    const BAR_ROWS_SHOWN = 3;      // rows of bars on screen while playing along
+    const BAR_ROWS_SHOWN = 3;      // rows of bars on screen while playing along: before, now, next
+    const TAB_ROWS_SHOWN = 2;      // rows of tab on screen while practising a riff: now, next
     // Songs (chords to play along to) and riffs (tab to learn) have a section each, with the
     // same screens. A song with both is in both lists, each showing its own part.
     let shelf = 'songs';           // 'songs' or 'riffs'
@@ -2767,6 +2768,12 @@
       run.raf = requestAnimationFrame(draw);
     }
 
+    // Songs and riffs: shows the rows around the current one, see Songs.rowsInView.
+    function showRows(rows, current, before, shown) {
+      const { first, end } = Songs.rowsInView(rows.length, current, before, shown);
+      rows.forEach((el, i) => el.classList.toggle('off', i < first || i >= end));
+    }
+
     // All bars of the run, section by section. showSlot shows the rows around the current bar.
     function drawBars() {
       const perRow = barsPerRow(run.song);
@@ -2808,8 +2815,7 @@
       // Three rows at a time: the one before, this one and the next, so the next bar always
       // shows, also when it belongs to the next section.
       const row = run.rows.findIndex(({ slots }) => slots.includes(index));
-      const top = clamp(row - 1, 0, Math.max(0, run.rows.length - BAR_ROWS_SHOWN));
-      run.rows.forEach(({ el }, i) => el.classList.toggle('off', i < top || i >= top + BAR_ROWS_SHOWN));
+      showRows(run.rows.map(({ el }) => el), row, 1, BAR_ROWS_SHOWN);
       Object.entries(run.boxes).forEach(([s, { el }]) => el.classList.toggle('cur', +s === slot));
     }
 
@@ -3025,6 +3031,7 @@
       if (part !== riffRun.part) {
         riffRun.part = part;
         riffRun.elements = drawTab(byId('rTab'), part.riff);
+        drawThen();
       }
       const { elements } = riffRun;
       const { riff } = part;
@@ -3042,23 +3049,19 @@
         elements[note].classList.toggle('cur', i === indexInPart);
       }));
       drawNeck(byId('rNeck'), [...riff.notes, ...next], now, next); // next may be in the next section
-      showRows(elements[riff.steps[indexInPart][0]].row);
+      // The next section's first row counts as one more row of this one.
+      const rows = [...byId('rTab').children, byId('rThen')].filter(el => !el.hidden);
+      showRows(rows, elements[riff.steps[indexInPart][0]].row, 0, TAB_ROWS_SHOWN);
     }
 
-    // The row being played and always the one after it. After a section's last row that is the
-    // first row of the next section, or of the first one when it starts again.
-    function showRows(row) {
+    // Below the tab: the first row of the section that comes after this one.
+    function drawThen() {
       const { part, parts, once } = riffRun;
-      const lines = [...byId('rTab').children];
-      lines.forEach((line, r) => line.classList.toggle('off', r !== row && r !== row + 1));
-      const place = parts.indexOf(part);
-      const isEnd = once && place === parts.length - 1;
-      const showsNext = row === lines.length - 1 && !isEnd;
-      byId('rThen').hidden = !showsNext;
-      if (!showsNext) return;
-      const next = parts[(place + 1) % parts.length];
-      byId('rThenName').textContent = parts.length > 1 ? `Next: ${next.name}` : 'Then again from the start';
-      drawTab(byId('rThenTab'), next.riff);
+      const after = Riffs.sectionAfter(parts.indexOf(part), parts.length, once);
+      byId('rThen').hidden = after == null;
+      if (after == null) return;
+      byId('rThenName').textContent = parts.length > 1 ? `Next: ${parts[after].name}` : 'Then again from the start';
+      drawTab(byId('rThenTab'), parts[after].riff);
     }
 
     function countRound(id, name) {

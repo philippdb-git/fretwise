@@ -840,7 +840,14 @@
   // Whether a riff has steps with several notes.
   const hasTogether = riff => riff.steps.some(step => step.length > 1);
 
-  const api = { hasTogether, isTabLine, looksLikeNotes, isOtherTuning, TUNING_MESSAGE, parseTab, tabLayout, fretRange, noteMidi, midiName, notePlace, createFollower, riffSummary, roundsPlayed };
+  // Which section comes after section `index` of `count`: the first one again after the last,
+  // or null if the riffs are played only once.
+  function sectionAfter(index, count, once) {
+    if (index + 1 < count) return index + 1;
+    return once ? null : 0;
+  }
+
+  const api = { sectionAfter, hasTogether, isTabLine, looksLikeNotes, isOtherTuning, TUNING_MESSAGE, parseTab, tabLayout, fretRange, noteMidi, midiName, notePlace, createFollower, riffSummary, roundsPlayed };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Riffs = api;
 })(typeof window !== 'undefined' ? window : globalThis);

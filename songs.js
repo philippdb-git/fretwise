@@ -378,6 +378,15 @@
     return rows;
   }
 
+  // Which of `count` rows are on screen while row `current` is played: `shown` rows, with
+  // `before` rows above the current one. So the next row is always in view; at the very end
+  // the last rows stay. Used for the bars of a song and the tab of a riff.
+  // Returns { first, end } (end: the first row behind them).
+  function rowsInView(count, current, before, shown) {
+    const first = Math.max(0, Math.min(current - before, count - shown));
+    return { first, end: Math.min(count, first + shown) };
+  }
+
   const totalBeats = slots => (slots.length ? slots[slots.length - 1].start + slots[slots.length - 1].beats : 0);
 
   // The stretch of one chord that slot `index` belongs to, across bar lines: { start, beats }.
@@ -612,7 +621,7 @@ E | . . . . . 3 0 . |`,
 
   const api = {
     SCALES, scale, scaleSong,
-    parseSongs, slug, withId, planImport, songParts, songRiffs, riffOrder, songSlots, barRows, totalBeats, chordStretch, nextChange, lengthText,
+    parseSongs, slug, withId, planImport, songParts, songRiffs, riffOrder, songSlots, barRows, rowsInView, totalBeats, chordStretch, nextChange, lengthText,
     expectedStrums, withCapo, clockText, songSummary, makeBackup, readBackup, EXAMPLES, MIN_BPM, MAX_BPM,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

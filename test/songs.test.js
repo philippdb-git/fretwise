@@ -130,6 +130,22 @@ check('a verse written out again is the same verse', Songs.songParts(writtenOut)
     [['G', 'Intro', 0], ['C', 'Chorus', 4], ['G', 'Intro', 8], ['C', 'Chorus', 12]]);
   check('...every section starts its own row', Songs.barRows(picked, 4, 4).map(row => row.section), ['Intro', 'Chorus', 'Intro', 'Chorus']);
 }
+{
+  // Rows on screen as "first-last", for each row being played.
+  const views = (count, before, shown) => Array.from({ length: count }, (_, row) => {
+    const { first, end } = Songs.rowsInView(count, row, before, shown);
+    return `${first}-${end - 1}`;
+  });
+  check('rows on screen in a song: before, now, next', views(6, 1, 3), ['0-2', '0-2', '1-3', '2-4', '3-5', '3-5']);
+  check('rows on screen in a riff: now, next; the last two stay', views(5, 0, 2), ['0-1', '1-2', '2-3', '3-4', '3-4']);
+  check('fewer rows than fit: all of them', [views(1, 0, 2), views(1, 1, 3), views(2, 1, 3)], [['0-0'], ['0-0'], ['0-1', '0-1']]);
+  const alwaysNext = [[0, 2], [1, 3]].every(([before, shown]) => [1, 2, 3, 4, 9].every(count =>
+    Array.from({ length: count }, (_, row) => row).every(row => {
+      const { first, end } = Songs.rowsInView(count, row, before, shown);
+      return first <= row && Math.min(row + 1, count - 1) < end && end <= count;
+    })));
+  check('the current and the next row are always on screen', alwaysNext, true);
+}
 check('one section, three times (without its own repeat)', Songs.songSlots(song, { parts: [0], times: 3 }).map(s => s.key).join(' '), 'G Am D G Am D G Am D');
 check('which chord at which beat', [-0.5, 0, 3.9, 4, 6.5, 35.9, 36].map(b => Music.slotAt(slots, b)), [-1, 0, 0, 1, 2, 11, 12]);
 const next = i => { const n = Songs.nextChange(slots, i); return n && [n.slot.key, n.beats]; };
