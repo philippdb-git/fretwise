@@ -29,7 +29,7 @@
   const NBSP = '\u00a0';
   // Shown in session recordings, so a replay knows which version judged them. Raised by
   // tools/release.js, together with sw.js and index.html.
-  const APP_VERSION = 'v60';
+  const APP_VERSION = 'v61';
 
   // The page and the scripts must be of the same version: an old index.html from the browser's
   // cache lacks elements this script needs. Then fetch the new page and load again, once.
@@ -2330,7 +2330,6 @@
     const STOP_MIN_CHORDS = 4;     // stopping after this many chords still shows a summary
     const TIMES_CHOICES = [1, 2, 4, 8];
     const BAR_ROWS_SHOWN = 3;      // rows of bars on screen while playing along
-    const ROWS_SHOWN = 2;          // rows of tab on screen while practising a riff
     // Songs (chords to play along to) and riffs (tab to learn) have a section each, with the
     // same screens. A song with both is in both lists, each showing its own part.
     let shelf = 'songs';           // 'songs' or 'riffs'
@@ -3008,8 +3007,8 @@
       byId('rHeard').className = 'riff-heard';
       byId('rEnd').textContent = once ? 'Tap "Finish" to stop earlier.' : 'It starts again by itself.';
       panel('riff');
-      window.scrollTo(0, 0);
       showNote();
+      byId('gRiff').scrollIntoView(); // past the header, so both rows of tab fit on a phone
     }
 
     const namesOf = midis => midis.map(Riffs.midiName).join(' + ');
@@ -3043,9 +3042,23 @@
         elements[note].classList.toggle('cur', i === indexInPart);
       }));
       drawNeck(byId('rNeck'), [...riff.notes, ...next], now, next); // next may be in the next section
-      // Two rows at a time, so everything stays on the screen in a long riff.
-      const page = Math.floor(elements[riff.steps[indexInPart][0]].row / ROWS_SHOWN);
-      [...byId('rTab').children].forEach((line, r) => line.classList.toggle('off', Math.floor(r / ROWS_SHOWN) !== page));
+      showRows(elements[riff.steps[indexInPart][0]].row);
+    }
+
+    // The row being played and always the one after it. After a section's last row that is the
+    // first row of the next section, or of the first one when it starts again.
+    function showRows(row) {
+      const { part, parts, once } = riffRun;
+      const lines = [...byId('rTab').children];
+      lines.forEach((line, r) => line.classList.toggle('off', r !== row && r !== row + 1));
+      const place = parts.indexOf(part);
+      const isEnd = once && place === parts.length - 1;
+      const showsNext = row === lines.length - 1 && !isEnd;
+      byId('rThen').hidden = !showsNext;
+      if (!showsNext) return;
+      const next = parts[(place + 1) % parts.length];
+      byId('rThenName').textContent = parts.length > 1 ? `Next: ${next.name}` : 'Then again from the start';
+      drawTab(byId('rThenTab'), next.riff);
     }
 
     function countRound(id, name) {

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-version="v60">
+<html lang="en" data-version="v61">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=60">
+<link rel="stylesheet" href="app.css?v=61">
 </head>
 <body>
 <header class="topbar">
@@ -319,6 +319,10 @@ E|-0-3-----|</pre>
         <div class="neck" id="rNeck"></div>
         <div class="riff-heard" id="rHeard" role="status">&nbsp;</div>
         <div class="tab" id="rTab"></div>
+        <div id="rThen" hidden>
+          <div class="fine" id="rThenName"></div>
+          <div class="tab first-row" id="rThenTab"></div>
+        </div>
         <p class="fine">Take your time: the app waits until you play what is marked. "Skip" moves on without it. <span id="rEnd"></span></p>
       </div>
 
@@ -513,10 +517,10 @@ E|-0-3-----|</pre>
 
 <div id="toast" class="toast" role="status" hidden></div>
 
-<script src="music.js?v=60"></script>
-<script src="riffs.js?v=60"></script>
-<script src="songs.js?v=60"></script>
-<script src="app.js?v=60"></script>
+<script src="music.js?v=61"></script>
+<script src="riffs.js?v=61"></script>
+<script src="songs.js?v=61"></script>
+<script src="app.js?v=61"></script>
   <!-- Shown only when app.js didn't run to its end. -->
   <div id="bootError" class="boot-error" hidden>
     <p><b>The app didn't load completely.</b> Your songs and progress are safe on this device.</p>

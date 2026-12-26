@@ -998,7 +998,7 @@ button.slot { min-height: 72px; }
 /* ---------------------------------------------------------------- riffs */
 .tab { display: flex; flex-direction: column; gap: 8px; }
 .tab-line, .neck svg { display: block; width: 100%; height: auto; }
-.tab-line.off { display: none; }
+.tab-line.off, .tab.first-row .tab-line:not(:first-child) { display: none; }
 .tab-line text, .neck text { text-anchor: middle; font-family: var(--font); }
 .tab-string { stroke: var(--muted); stroke-width: 1; opacity: .55; }
 .tab-bar { stroke: var(--ink); stroke-width: 2; }
